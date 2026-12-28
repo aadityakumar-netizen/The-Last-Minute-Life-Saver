@@ -1,15 +1,16 @@
 import express from "express";
-import path from "path";
 import dotenv from "dotenv";
-import { createServer as createViteServer } from "vite";
 import { GoogleGenAI } from "@google/genai";
+import { authRouter, requireAiSession, checkDatabase } from "./backend/auth";
 
 dotenv.config();
 
 const app = express();
-const PORT = 3000;
-
-app.use(express.json());
+app.disable("x-powered-by");
+app.use(express.json({ limit: "256kb" }));
+app.use("/api", (_req, res, next) => { res.set("Cache-Control", "no-store"); next(); });
+app.use("/api/auth", authRouter);
+app.use("/api/gemini", requireAiSession);
 
 // Initialize Gemini safely inside routes or lazily to avoid crash on load
 let aiClient: any = null;
@@ -33,9 +34,10 @@ function getGeminiClient() {
 }
 
 // REST endpoints
-app.get("/api/health", (req, res) => {
+app.get("/api/health", async (req, res) => {
   res.json({ 
-    status: "ok", 
+    status: "ok",
+    databaseReady: await checkDatabase(),
     hasApiKey: !!process.env.GEMINI_API_KEY,
     time: new Date().toISOString()
   });
@@ -128,7 +130,7 @@ Return strictly raw JSON format matching this schema:
     const parsed = JSON.parse(response.text.trim());
     res.json(parsed);
   } catch (error: any) {
-    console.log("Gemini prioritize - activating robust local scheduler fallback strategy:", error?.message || error);
+    console.warn("Gemini prioritize - activating robust local scheduler fallback strategy:");
     const prioritizedTasks = tasks.map((t, idx) => {
       const dueHours = (new Date(t.dueDate).getTime() - new Date().getTime()) / 3600000;
       let priorityScore = 50;
@@ -247,7 +249,7 @@ Return strictly raw JSON format matching this schema:
     const parsed = JSON.parse(response.text.trim());
     res.json(parsed);
   } catch (error: any) {
-    console.log("Gemini rescue plan - activating beautiful offline micro-steps advisor simulator:", error?.message || error);
+    console.warn("Gemini rescue plan - activating beautiful offline micro-steps advisor simulator:");
     res.json({
       steps: [
         {
@@ -373,7 +375,7 @@ Return strictly raw JSON format matching this schema:
     const parsed = JSON.parse(response.text.trim());
     res.json(parsed);
   } catch (error: any) {
-    console.log("Gemini schedule - activating smart offline Pomodoro blocks allocator fallback:", error?.message || error);
+    console.warn("Gemini schedule - activating smart offline Pomodoro blocks allocator fallback:");
     const blocks: any[] = [];
     let currentHour = activeStart;
     
@@ -670,7 +672,7 @@ Return strictly raw JSON format matching this schema:
     const parsed = JSON.parse(response.text.trim());
     res.json(parsed);
   } catch (error: any) {
-    console.log("Gemini chat - activating beautiful offline AI counselor simulator fallback:", error?.message || error);
+    console.warn("Gemini chat - activating beautiful offline AI counselor simulator fallback:");
     const offlineResult = parseOfflineChatMessage(message, currentTasks);
     res.json({
       reply: offlineResult.reply,
@@ -903,6 +905,7 @@ function generateLocalMultiDayBlueprint(subject: string, style: string, targetDa
 
 // Google OAuth callback endpoint (works flawlessly in sandboxed browser popups)
 app.get(["/auth/callback", "/auth/callback/"], (req, res) => {
+  res.set("Cache-Control", "no-store");
   res.send(`
     <html>
       <head>
@@ -922,11 +925,13 @@ app.get(["/auth/callback", "/auth/callback/"], (req, res) => {
           const params = new URLSearchParams(hash.substring(1));
           const accessToken = params.get('access_token');
           const error = params.get('error');
+          const state = params.get('state');
+          history.replaceState(null, '', location.pathname);
           if (window.opener) {
             if (accessToken) {
-              window.opener.postMessage({ type: 'GOOGLE_OAUTH_SUCCESS', accessToken }, '*');
+              window.opener.postMessage({ type: 'GOOGLE_OAUTH_SUCCESS', accessToken, state }, window.location.origin);
             } else if (error) {
-              window.opener.postMessage({ type: 'GOOGLE_OAUTH_ERROR', error }, '*');
+              window.opener.postMessage({ type: 'GOOGLE_OAUTH_ERROR', error, state }, window.location.origin);
             }
             setTimeout(() => { window.close(); }, 1200);
           } else {
@@ -1038,7 +1043,7 @@ Ensure the sessions sum up to exactly ${availableHours * 60} minutes. Include re
     }
     res.json(parsed);
   } catch (error: any) {
-    console.log("Gemini study-blueprint error - activating fallback compiler:", error?.message || error);
+    console.warn("Gemini study-blueprint error - activating fallback compiler:");
     if (isMultiDay) {
       res.json(generateLocalMultiDayBlueprint(studySubject, cognitiveStyle, targetDays));
     } else {
@@ -1047,25 +1052,11 @@ Ensure the sessions sum up to exactly ${availableHours * 60} minutes. Include re
   }
 });
 
-// Configure Vite or Static server
-async function startServer() {
-  if (process.env.NODE_ENV !== "production") {
-    const vite = await createViteServer({
-      server: { middlewareMode: true },
-      appType: "spa",
-    });
-    app.use(vite.middlewares);
-  } else {
-    const distPath = path.join(process.cwd(), "dist");
-    app.use(express.static(distPath));
-    app.get("*", (req, res) => {
-      res.sendFile(path.join(distPath, "index.html"));
-    });
-  }
-
-  app.listen(PORT, "0.0.0.0", () => {
-    console.log(`The Last-Minute Life Saver dev server launched on http://localhost:${PORT}`);
-  });
-}
-
-startServer();
+// An invalid API request must never receive the frontend HTML.
+app.use("/api", (_req, res) => res.status(404).json({ error: "API route not found." }));
+app.use((err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+  if (res.headersSent) return;
+  const status = err?.status === 413 ? 413 : err?.status === 400 ? 400 : 500;
+  res.status(status).json({ error: status === 413 ? "Request too large." : status === 400 ? "Invalid request." : "Request failed." });
+});
+export default app;

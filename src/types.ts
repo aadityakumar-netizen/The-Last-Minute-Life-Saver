@@ -73,6 +73,8 @@ export interface TimeBlock {
 }
 
 export interface User {
+  id: string;
+  guest?: boolean;
   email: string;
   name: string;
   avatarUrl?: string;

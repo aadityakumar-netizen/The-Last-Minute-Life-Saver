@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { safeLocalStorage } from "./utils/safeStorage";
+import { authRequest } from "./utils/authApi";
 import { Task, RescueStep, ActiveRescue, ChatMessage, TimeBlock, Habit, SmartReminder, User } from "./types";
 import TaskPrioritizer from "./components/TaskPrioritizer";
 import TimeBlockScheduler from "./components/TimeBlockScheduler";
@@ -110,17 +111,16 @@ export default function App() {
     document.documentElement.classList.add("dark");
     safeLocalStorage.setItem("theme", "dark");
 
-    // 2. User Authentication Check
-    const cachedUserRaw = safeLocalStorage.getItem("saved_current_life_saver_user_v1");
-    if (cachedUserRaw) {
-      try {
-        const parsedUser = JSON.parse(cachedUserRaw);
-        setCurrentUser(parsedUser);
-      } catch (err) {
-        console.error("Failed to parse cached user:", err);
-      }
-    }
-    setAuthChecked(true);
+    // Retire insecure legacy credentials; keep legacy workspace content intact.
+    safeLocalStorage.removeItem("saved_life_saver_users_list_v1");
+    safeLocalStorage.removeItem("saved_current_life_saver_user_v1");
+    let active = true;
+    authRequest("me").then(({ user }) => {
+      if (active) setCurrentUser(user);
+    }).catch(() => {}).finally(() => {
+      if (active) setAuthChecked(true);
+    });
+    return () => { active = false; };
   }, []);
 
   // Update document dark class always
@@ -139,7 +139,7 @@ export default function App() {
       return;
     }
 
-    const emailKey = currentUser.email;
+    const emailKey = currentUser.id;
     const cachedTasks = safeLocalStorage.getItem(`saved_planner_tasks__v1_${emailKey}`);
     const cachedBlocks = safeLocalStorage.getItem(`saved_time_blocks__v1_${emailKey}`);
     const cachedChat = safeLocalStorage.getItem(`saved_coach_chat__v1_${emailKey}`);
@@ -317,30 +317,36 @@ export default function App() {
   }, [activeNavTab]);
 
   // Logout Handler
-  const handleLogout = () => {
-    setCurrentUser(null);
-    safeLocalStorage.removeItem("saved_current_life_saver_user_v1");
+  const handleLogout = async () => {
+    try {
+      await authRequest("logout", {});
+      setCurrentUser(null);
+      setActiveRescue(null);
+      setActiveNavTab("home");
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : "Could not sign out. Please retry.");
+    }
   };
 
   // Save changes back to localStorage with user-specific isolation
   const handleTasksChange = (newTasks: Task[]) => {
     setTasks(newTasks);
     if (currentUser) {
-      safeLocalStorage.setItem(`saved_planner_tasks__v1_${currentUser.email}`, JSON.stringify(newTasks));
+      safeLocalStorage.setItem(`saved_planner_tasks__v1_${currentUser.id}`, JSON.stringify(newTasks));
     }
   };
 
   const handleHabitsChange = (newHabits: Habit[]) => {
     setHabits(newHabits);
     if (currentUser) {
-      safeLocalStorage.setItem(`saved_planner_habits__v1_${currentUser.email}`, JSON.stringify(newHabits));
+      safeLocalStorage.setItem(`saved_planner_habits__v1_${currentUser.id}`, JSON.stringify(newHabits));
     }
   };
 
   const handleRemindersChange = (newReminders: SmartReminder[]) => {
     setReminders(newReminders);
     if (currentUser) {
-      safeLocalStorage.setItem(`saved_planner_reminders__v1_${currentUser.email}`, JSON.stringify(newReminders));
+      safeLocalStorage.setItem(`saved_planner_reminders__v1_${currentUser.id}`, JSON.stringify(newReminders));
     }
   };
 
@@ -356,21 +362,21 @@ export default function App() {
     const updated = [newRem, ...reminders];
     setReminders(updated);
     if (currentUser) {
-      safeLocalStorage.setItem(`saved_planner_reminders__v1_${currentUser.email}`, JSON.stringify(updated));
+      safeLocalStorage.setItem(`saved_planner_reminders__v1_${currentUser.id}`, JSON.stringify(updated));
     }
   };
 
   const handleBlocksChange = (newBlocks: TimeBlock[]) => {
     setTimeBlocks(newBlocks);
     if (currentUser) {
-      safeLocalStorage.setItem(`saved_time_blocks__v1_${currentUser.email}`, JSON.stringify(newBlocks));
+      safeLocalStorage.setItem(`saved_time_blocks__v1_${currentUser.id}`, JSON.stringify(newBlocks));
     }
   };
 
   const handleChatHistoryChange = (newChat: ChatMessage[]) => {
     setChatHistory(newChat);
     if (currentUser) {
-      safeLocalStorage.setItem(`saved_coach_chat__v1_${currentUser.email}`, JSON.stringify(newChat));
+      safeLocalStorage.setItem(`saved_coach_chat__v1_${currentUser.id}`, JSON.stringify(newChat));
     }
   };
 
@@ -453,7 +459,6 @@ export default function App() {
       <AuthScreen
         onLoginSuccess={(user) => {
           setCurrentUser(user);
-          safeLocalStorage.setItem("saved_current_life_saver_user_v1", JSON.stringify(user));
         }}
         darkMode={darkMode}
       />

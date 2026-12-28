@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { User } from "../types";
-import { safeLocalStorage } from "../utils/safeStorage";
+import { authRequest } from "../utils/authApi";
 import { 
   ShieldAlert, 
   Mail, 
@@ -29,91 +29,29 @@ export default function AuthScreen({ onLoginSuccess, darkMode }: AuthScreenProps
   const [errorMsg, setErrorMsg] = useState("");
   const [successMsg, setSuccessMsg] = useState("");
 
-  // Simulated validation & localStorage DB
-  const handleAuth = (e: React.FormEvent) => {
-    e.preventDefault();
+  const [busy, setBusy] = useState(false);
+  const submit = async (action: "register" | "login" | "guest") => {
+    if (busy) return;
+    setBusy(true);
     setErrorMsg("");
     setSuccessMsg("");
-
-    if (!email.trim() || !password.trim()) {
-      setErrorMsg("Please fill in all credentials.");
-      return;
-    }
-
-    if (password.length < 6) {
-      setErrorMsg("Password must be at least 6 characters.");
-      return;
-    }
-
-    if (isSignUp && !name.trim()) {
-      setErrorMsg("Please provide your name.");
-      return;
-    }
-
-    const registeredUsersKey = "saved_life_saver_users_list_v1";
-    const existingUsersRaw = safeLocalStorage.getItem(registeredUsersKey);
-    const users: any[] = existingUsersRaw ? JSON.parse(existingUsersRaw) : [];
-
-    if (isSignUp) {
-      // Check if user exists
-      const userExists = users.some((u) => u.email.toLowerCase() === email.toLowerCase());
-      if (userExists) {
-        setErrorMsg("This email is already registered.");
-        return;
-      }
-
-      const newUser = {
-        email: email.toLowerCase(),
-        name: name.trim(),
-        password: password, // For simulation
-        avatarUrl: `https://api.dicebear.com/7.x/bottts/svg?seed=${encodeURIComponent(name)}`,
-        createdAt: new Date().toISOString(),
-      };
-
-      users.push(newUser);
-      safeLocalStorage.setItem(registeredUsersKey, JSON.stringify(users));
-
-      setSuccessMsg("Account created successfully! Logging you in...");
-      setTimeout(() => {
-        onLoginSuccess({
-          email: newUser.email,
-          name: newUser.name,
-          avatarUrl: newUser.avatarUrl,
-          createdAt: newUser.createdAt,
-        });
-      }, 1000);
-    } else {
-      // Login flow
-      const user = users.find(
-        (u) => u.email.toLowerCase() === email.toLowerCase() && u.password === password
-      );
-
-      if (!user) {
-        setErrorMsg("Invalid email or password. Feel free to sign up a new account!");
-        return;
-      }
-
-      setSuccessMsg("Success! Loading your workspace...");
-      setTimeout(() => {
-        onLoginSuccess({
-          email: user.email,
-          name: user.name,
-          avatarUrl: user.avatarUrl,
-          createdAt: user.createdAt,
-        });
-      }, 800);
-    }
+    try {
+      const { user } = await authRequest(action, action === "guest" ? {} : { email, password, name });
+      setPassword("");
+      onLoginSuccess(user);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Could not connect to the account service.");
+    } finally { setBusy(false); }
   };
-
-  const handleGuestMode = () => {
-    const guestUser: User = {
-      email: "guest@example.com",
-      name: "Guest Overachiever",
-      avatarUrl: "https://api.dicebear.com/7.x/bottts/svg?seed=Guest",
-      createdAt: new Date().toISOString(),
-    };
-    onLoginSuccess(guestUser);
+  const handleAuth = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isSignUp && password.length < 10) {
+      setErrorMsg("Use at least 10 characters for your password.");
+      return;
+    }
+    void submit(isSignUp ? "register" : "login");
   };
+  const handleGuestMode = () => { void submit("guest"); };
 
   return (
     <div className={`min-h-screen flex items-center justify-center p-6 transition-colors duration-300 ${
@@ -203,6 +141,8 @@ export default function AuthScreen({ onLoginSuccess, darkMode }: AuthScreenProps
               <input
                 type={showPassword ? "text" : "password"}
                 placeholder="••••••••"
+                autoComplete={isSignUp ? "new-password" : "current-password"}
+                maxLength={128}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 className={`w-full pl-3.5 pr-11 py-3 text-xs border rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-600/30 focus:border-indigo-500 transition font-medium ${
@@ -223,9 +163,10 @@ export default function AuthScreen({ onLoginSuccess, darkMode }: AuthScreenProps
 
           <button
             type="submit"
+            disabled={busy}
             className="w-full py-3 px-4 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs rounded-xl shadow-lg shadow-indigo-600/15 hover:shadow-indigo-600/25 transition flex items-center justify-center gap-1.5 cursor-pointer mt-2"
           >
-            <span>{isSignUp ? "Create Strategic Account" : "Access Emergency Planner"}</span>
+            <span>{busy ? "Connecting…" : isSignUp ? "Create Strategic Account" : "Access Emergency Planner"}</span>
             <ArrowRight className="w-4 h-4" />
           </button>
         </form>
@@ -262,6 +203,7 @@ export default function AuthScreen({ onLoginSuccess, darkMode }: AuthScreenProps
         {/* Guest Mode Access */}
         <button
           onClick={handleGuestMode}
+          disabled={busy}
           className={`w-full py-2.5 px-4 rounded-xl border border-dashed font-bold text-xs transition flex items-center justify-center gap-2 cursor-pointer ${
             darkMode
               ? "border-slate-700 hover:border-slate-500 bg-slate-900/50 hover:bg-slate-800 text-slate-300"
@@ -274,7 +216,7 @@ export default function AuthScreen({ onLoginSuccess, darkMode }: AuthScreenProps
 
         {/* Extra Security disclaimer info */}
         <div className="mt-8 text-center text-[10px] text-slate-400 leading-normal max-w-[260px] mx-auto">
-          Secure offline account isolation. Your planner, rescue steps, and study sessions are isolated and encrypted in your local sandbox browser.
+          Accounts use server-side sessions. Planner data is still stored in this browser; cloud sync is not enabled yet. Existing local-only accounts must register again.
         </div>
       </div>
     </div>

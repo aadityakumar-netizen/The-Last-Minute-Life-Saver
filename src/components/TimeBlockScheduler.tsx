@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { Task, TimeBlock } from "../types";
 import { 
   Sparkles, 
@@ -58,13 +58,13 @@ export default function TimeBlockScheduler({
 
   const activeTasks = tasks.filter(t => !t.completed);
 
+  const oauthAttempt = useRef<{ state: string; popup: Window } | null>(null);
   // Listen for Google OAuth callback from the popup
   useEffect(() => {
     const handleOAuthMessage = (event: MessageEvent) => {
-      const origin = event.origin;
-      if (!origin.endsWith('.run.app') && !origin.includes('localhost') && !origin.includes('127.0.0.1')) {
-        return;
-      }
+      const attempt = oauthAttempt.current;
+      if (!attempt || event.origin !== window.location.origin || event.source !== attempt.popup || event.data?.state !== attempt.state) return;
+      oauthAttempt.current = null;
       if (event.data?.type === 'GOOGLE_OAUTH_SUCCESS' && event.data.accessToken) {
         const token = event.data.accessToken;
         setGoogleToken(token);
@@ -88,6 +88,7 @@ export default function TimeBlockScheduler({
     }
     const redirectUri = `${window.location.origin}/auth/callback`;
     const scopes = "https://www.googleapis.com/auth/calendar.events";
+    const state = crypto.randomUUID();
     
     const authUrl = `https://accounts.google.com/o/oauth2/v2/auth?` + 
       `client_id=${encodeURIComponent(trimmedClientId)}` +
@@ -95,7 +96,7 @@ export default function TimeBlockScheduler({
       `&response_type=token` +
       `&scope=${encodeURIComponent(scopes)}` +
       `&include_granted_scopes=true` +
-      `&state=google_calendar_auth`;
+      `&state=${encodeURIComponent(state)}`;
 
     const width = 600;
     const height = 700;
@@ -117,6 +118,7 @@ export default function TimeBlockScheduler({
       setSyncLog("Popup blocked. Please enable popups for this app to authenticate.");
       setSyncStatus("error");
     } else {
+      oauthAttempt.current = { state, popup };
       setSyncLog("Authenticating Google Account...");
       setSyncStatus("syncing");
     }
@@ -543,7 +545,7 @@ export default function TimeBlockScheduler({
                         </div>
                       </li>
                       <li>
-                        In AI Studio, open <strong>Settings &gt; Secrets</strong>, add a secret named <code>VITE_GOOGLE_CLIENT_ID</code>, and paste your client ID there!
+                        In Vercel, open <strong>Settings &gt; Environment Variables</strong>, add <code>VITE_GOOGLE_CLIENT_ID</code>, and paste your client ID there!
                       </li>
                     </ol>
                     <p className="text-[10px] text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/20 p-2 border border-amber-100 dark:border-amber-900/30 rounded-lg font-medium leading-normal">
