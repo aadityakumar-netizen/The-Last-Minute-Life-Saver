@@ -1,4 +1,4 @@
-import app from "./server";
+import app from "./server.js";
 import express from "express";
 import path from "node:path";
 

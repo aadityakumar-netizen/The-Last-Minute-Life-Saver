@@ -1,7 +1,7 @@
 import express from "express";
 import dotenv from "dotenv";
 import { GoogleGenAI } from "@google/genai";
-import { authRouter, requireAiSession, checkDatabase } from "./backend/auth";
+import { authRouter, requireAiSession, checkDatabase } from "./backend/auth.js";
 
 dotenv.config();
 

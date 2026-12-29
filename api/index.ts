@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import app from "../server";
+import app from "../server.js";
 
 // The rewrite includes the original route explicitly so Express routing does not
 // depend on whether the platform preserves the original URL on the request.

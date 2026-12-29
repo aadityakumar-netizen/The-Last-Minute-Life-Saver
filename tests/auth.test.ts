@@ -1,8 +1,8 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { database, databaseConfig, closeDatabase, hashPassword, verifyPassword } from "../backend/auth";
-import handler from "../api/index";
+import { database, databaseConfig, closeDatabase, hashPassword, verifyPassword } from "../backend/auth.js";
+import handler from "../api/index.js";
 const uri = process.env.TEST_MONGODB_URI;
 let origin = "";
 let server: ReturnType<typeof createServer>;
