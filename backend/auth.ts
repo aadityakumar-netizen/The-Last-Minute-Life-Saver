@@ -11,33 +11,68 @@ const hash = (value: string) => createHash("sha256").update(value).digest("hex")
 const task = (fn: (req: Request, res: Response, next: NextFunction) => Promise<unknown>) =>
   (req: Request, res: Response, next: NextFunction) => { void fn(req, res, next).catch(next); };
 
+type DatabaseConfigReason = "MISSING_URI" | "MISSING_DATABASE_NAME" | "DATABASE_NAME_MISMATCH" | "INVALID_URI" | "URI_DATABASE_MISMATCH";
+class DatabaseConfigError extends Error {
+  constructor(public readonly reason: DatabaseConfigReason) { super("Database configuration rejected"); }
+}
+
 export function databaseConfig(env = process.env) {
   const required = env.VERCEL_ENV === "production" ? "vibe2ship" :
     env.VERCEL_ENV === "preview" ? "vibe2ship_preview" : env.NODE_ENV === "test" ? "vibe2ship_test" : "vibe2ship_dev";
-  if (!env.MONGODB_URI || env.MONGODB_DB !== required) throw new Error("Database configuration missing or unsafe");
-  const parsed = new URL(env.MONGODB_URI);
-  if (!["mongodb:", "mongodb+srv:"].includes(parsed.protocol) || decodeURIComponent(parsed.pathname.slice(1)) !== required) {
-    throw new Error("Database URI must target the configured database");
-  }
+  if (!env.MONGODB_URI) throw new DatabaseConfigError("MISSING_URI");
+  if (!env.MONGODB_DB) throw new DatabaseConfigError("MISSING_DATABASE_NAME");
+  if (env.MONGODB_DB !== required) throw new DatabaseConfigError("DATABASE_NAME_MISMATCH");
+  let parsed: URL;
+  let uriDatabase: string;
+  try {
+    parsed = new URL(env.MONGODB_URI);
+    uriDatabase = decodeURIComponent(parsed.pathname.slice(1));
+  } catch { throw new DatabaseConfigError("INVALID_URI"); }
+  if (!["mongodb:", "mongodb+srv:"].includes(parsed.protocol)) throw new DatabaseConfigError("INVALID_URI");
+  if (uriDatabase !== required) throw new DatabaseConfigError("URI_DATABASE_MISMATCH");
   return { uri: env.MONGODB_URI, name: required };
+}
+
+// Never log error.message, the URI, or raw error objects: these can contain credentials.
+export function databaseFailureReason(error: unknown): string {
+  if (error instanceof DatabaseConfigError) return error.reason;
+  const e = error as { name?: unknown; code?: unknown } | null;
+  if (e?.name === "MongoParseError" || e?.name === "MongoInvalidArgumentError") return "INVALID_URI";
+  if (e?.code === 18) return "AUTHENTICATION_FAILED";
+  if (e?.code === 13) return "DATABASE_PERMISSION_DENIED";
+  if (e?.code === 8000) return "ATLAS_REJECTED_CONNECTION";
+  if (e?.code === 11000 || e?.code === 85 || e?.code === 86) return "INDEX_CONFLICT";
+  if (e?.code === "ENOTFOUND" || e?.code === "ENODATA" || e?.code === "EAI_AGAIN") return "DNS_LOOKUP_FAILED";
+  if (e?.name === "MongoServerSelectionError" || e?.name === "MongoNetworkError" || e?.name === "MongoNetworkTimeoutError") return "NETWORK_OR_SERVER_UNAVAILABLE";
+  return "DATABASE_OPERATION_FAILED";
+}
+
+function logDatabaseFailure(stage: "config" | "connect" | "indexes" | "ping", error: unknown) {
+  const raw = process.env.VERCEL_ENV;
+  const environment = raw === "production" || raw === "preview" || raw === "development" ? raw : "unavailable";
+  console.warn("DATABASE_HEALTH_FAILURE", { stage, reason: databaseFailureReason(error), environment });
 }
 
 let pending: Promise<Db> | undefined;
 let client: MongoClient | undefined;
 export async function database() {
   if (!pending) {
+    let stage: "config" | "connect" | "indexes" = "config";
     pending = (async () => {
       const { uri, name } = databaseConfig();
+      stage = "connect";
       client = new MongoClient(uri, { maxPoolSize: 5, serverSelectionTimeoutMS: 5000 });
       await client.connect();
       const db = client.db(name);
+      stage = "indexes";
       await Promise.all([
         db.collection("users").createIndex({ email: 1 }, { unique: true }),
         db.collection("sessions").createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
         db.collection("rateLimits").createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
       ]);
       return db;
-    })().catch(async () => {
+    })().catch(async (error) => {
+      logDatabaseFailure(stage, error);
       await client?.close().catch(() => {});
       pending = undefined;
       throw new Error("Database unavailable");
@@ -47,7 +82,9 @@ export async function database() {
 }
 export async function closeDatabase() { await client?.close(); pending = undefined; }
 export async function checkDatabase() {
-  try { await (await database()).command({ ping: 1 }); return true; } catch { return false; }
+  let db: Db;
+  try { db = await database(); } catch { return false; } // connection failure was already safely logged
+  try { await db.command({ ping: 1 }); return true; } catch (error) { logDatabaseFailure("ping", error); return false; }
 }
 
 export async function hashPassword(password: string) {
