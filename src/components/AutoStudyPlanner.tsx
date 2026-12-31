@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { Task } from "../types";
 import {
   BrainCircuit,
@@ -66,6 +66,11 @@ export default function AutoStudyPlanner({
   const [targetDays, setTargetDays] = useState(10);
   const [completedDays, setCompletedDays] = useState<number[]>([]);
   const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [source, setSource] = useState("");
+  const requestRef = useRef<AbortController | null>(null);
+  const timerEnd = useRef(0);
+  useEffect(() => () => { requestRef.current?.abort(); window.speechSynthesis?.cancel(); }, []);
   const [soundEnabled, setSoundEnabled] = useState(true);
 
   // Auto-detect multi-day study keywords
@@ -116,29 +121,36 @@ export default function AutoStudyPlanner({
     }
   };
 
-  const generateBlueprint = async (e?: React.FormEvent) => {
+  const generateBlueprint = async (e?: React.FormEvent, override?: { subject: string; hours: number }) => {
     if (e) e.preventDefault();
-    if (!studySubject.trim()) return;
+    if (!(override?.subject || studySubject).trim() || requestRef.current) return;
+    const controller = new AbortController(); requestRef.current=controller;
+    setError("");
 
     setIsLoading(true);
     setIsTimerRunning(false);
     setActiveSessionIdx(-1);
+    setBlueprint(null);
+    setSource("");
 
     try {
       const response = await fetch("/api/gemini/study-blueprint", {
-        method: "POST",
+        method: "POST", signal:controller.signal,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          studySubject,
+          studySubject: override?.subject ?? studySubject,
           studyProfile,
           cognitiveStyle,
-          availableHours,
-          planType,
+          availableHours: override?.hours ?? availableHours,
+          planType: override ? "single" : planType,
           targetDays,
         }),
       });
       const data = await response.json();
-      if (data) {
+      if (!response.ok) throw new Error(data.error || "Unable to compile blueprint.");
+      if (controller.signal.aborted) return;
+      if (data.planType === "single" || data.planType === "multi") {
+        setSource(data.isFallback ? "Local study plan" : "AI study plan");
         setBlueprint(data);
         setCompletedDays([]);
         if (data.planType === "single" && data.sessions && data.sessions.length > 0) {
@@ -154,9 +166,9 @@ export default function AutoStudyPlanner({
         }
       }
     } catch (err) {
-      console.error("Blueprint compilation failed:", err);
+      if (!controller.signal.aborted) setError(err instanceof Error ? err.message : "Unable to compile blueprint. Retry.");
     } finally {
-      setIsLoading(false);
+      if (requestRef.current === controller && !controller.signal.aborted) { requestRef.current=null; setIsLoading(false); }
     }
   };
 
@@ -165,12 +177,12 @@ export default function AutoStudyPlanner({
     let interval: any = null;
     if (isTimerRunning && timeLeft > 0) {
       interval = setInterval(() => {
-        setTimeLeft((prev) => prev - 1);
+        setTimeLeft(Math.max(0, Math.ceil((timerEnd.current-Date.now())/1000)));
       }, 1000);
     } else if (isTimerRunning && timeLeft === 0) {
       setIsTimerRunning(false);
       // Trigger end of segment notification
-      if (blueprint && activeSessionIdx !== -1) {
+      if (blueprint?.sessions && activeSessionIdx !== -1) {
         const finishedSession = blueprint.sessions[activeSessionIdx];
         const nextIdx = activeSessionIdx + 1;
 
@@ -183,6 +195,7 @@ export default function AutoStudyPlanner({
           );
           setActiveSessionIdx(nextIdx);
           setTimeLeft(nextSession.duration * 60);
+          timerEnd.current=Date.now()+nextSession.duration*60000;
           setIsTimerRunning(true);
         } else {
           speakVoiceNotification(
@@ -196,28 +209,33 @@ export default function AutoStudyPlanner({
   }, [isTimerRunning, timeLeft, blueprint, activeSessionIdx]);
 
   const handleStartTimer = () => {
-    if (activeSessionIdx === -1 && blueprint && blueprint.sessions.length > 0) {
+    if (!blueprint?.sessions?.length) return;
+    let seconds = timeLeft;
+    if (activeSessionIdx === -1) {
       setActiveSessionIdx(0);
-      setTimeLeft(blueprint.sessions[0].duration * 60);
+      seconds=blueprint.sessions[0].duration*60;
+      setTimeLeft(seconds);
     }
+    timerEnd.current=Date.now()+seconds*1000;
     setIsTimerRunning(true);
     speakVoiceNotification("Sprint timer started. Let's keep total focus.");
   };
 
   const handlePauseTimer = () => {
+    setTimeLeft(Math.max(0,Math.ceil((timerEnd.current-Date.now())/1000)));
     setIsTimerRunning(false);
     speakVoiceNotification("Timer paused.");
   };
 
   const handleResetTimer = () => {
     setIsTimerRunning(false);
-    if (blueprint && activeSessionIdx !== -1) {
+    if (blueprint?.sessions && activeSessionIdx !== -1) {
       setTimeLeft(blueprint.sessions[activeSessionIdx].duration * 60);
     }
   };
 
   const handleSkipSession = () => {
-    if (!blueprint) return;
+    if (!blueprint?.sessions) return;
     const nextIdx = activeSessionIdx + 1;
     if (nextIdx < blueprint.sessions.length) {
       setActiveSessionIdx(nextIdx);
@@ -420,7 +438,7 @@ export default function AutoStudyPlanner({
                     onChange={(e) => setTargetDays(Number(e.target.value))}
                     className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-slate-100 text-xs focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition"
                   >
-                    {[5, 7, 10, 14, 21, 30].map((d) => (
+                    {Array.from({length:30}, (_, i)=>i+1).map((d) => (
                       <option
                         className="bg-white text-slate-900 dark:bg-slate-900 dark:text-slate-100"
                         key={d}
@@ -523,6 +541,8 @@ export default function AutoStudyPlanner({
 
         {/* Right Side: Active Timer Dashboard & Generated Blueprint */}
         <div className="lg:col-span-8 space-y-6">
+          {error && <p role="alert" className="text-sm text-rose-400 mb-3">{error}</p>}
+          {blueprint && source && <p className="text-xs text-slate-400 mb-3">{source}</p>}
           {blueprint ? (
             blueprint.planType === "multi" ? (
               /* Render Multi-Day Prep Journey */
@@ -630,16 +650,12 @@ export default function AutoStudyPlanner({
                               <button
                                 type="button"
                                 onClick={() => {
-                                  // Switch to focus sprint
-                                  setStudySubject(`${blueprint.subjectName} - Day ${day.dayNumber}: ${day.title.replace(/^Day \d+:\s*/i, "")}`);
+                                  const subject = day.title.replace(/^Day \d+:\s*/i, "") + " — " + day.topics.join(", ");
+                                  const hours = Math.min(5, Math.max(1, Math.ceil(day.durationMinutes / 60)));
+                                  setStudySubject(subject);
                                   setPlanType("single");
-                                  // Auto set style
-                                  speakVoiceNotification(`Loading focus session for Day ${day.dayNumber}: ${day.title}`);
-                                  // Trigger generate
-                                  setTimeout(() => {
-                                    const mockEvent = { preventDefault: () => {} } as React.FormEvent;
-                                    generateBlueprint(mockEvent);
-                                  }, 100);
+                                  setAvailableHours(hours);
+                                  void generateBlueprint(undefined, {subject, hours});
                                 }}
                                 className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white text-[10px] font-bold rounded-lg transition-all cursor-pointer flex items-center gap-1 shadow-sm whitespace-nowrap"
                                 title="Instantly compile a deep focus Pomodoro segment for this day's content"

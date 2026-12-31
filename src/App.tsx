@@ -1,6 +1,11 @@
-import React, { useState, useEffect } from "react";
+import { localDateTime } from "./utils/localDates";
+import React, { useState, useEffect, useRef } from "react";
 import { safeLocalStorage } from "./utils/safeStorage";
-import { Task, RescueStep, ActiveRescue, ChatMessage, TimeBlock, Habit, SmartReminder, User } from "./types";
+import { authRequest } from "./utils/authApi";
+import { beginRescue, validRescueTask } from "./utils/rescuePlan";
+import { requestRescuePlan } from "./utils/rescueClient";
+import { useWorkspace } from "./utils/useWorkspace";
+import { Task, ActiveRescue, ChatMessage, TimeBlock, Habit, SmartReminder, User } from "./types";
 import TaskPrioritizer from "./components/TaskPrioritizer";
 import TimeBlockScheduler from "./components/TimeBlockScheduler";
 import AutoStudyPlanner from "./components/AutoStudyPlanner";
@@ -86,12 +91,19 @@ export default function App() {
   const [darkMode] = useState<boolean>(true);
   const [authChecked, setAuthChecked] = useState(false);
 
-  const [tasks, setTasks] = useState<Task[]>([]);
-  const [timeBlocks, setTimeBlocks] = useState<TimeBlock[]>([]);
+  const workspace = useWorkspace(currentUser);
+  const { tasks, habits, timeBlocks, reminders } = workspace.data;
   const [chatHistory, setChatHistory] = useState<ChatMessage[]>([]);
   const [activeRescue, setActiveRescue] = useState<ActiveRescue | null>(null);
-  const [habits, setHabits] = useState<Habit[]>([]);
-  const [reminders, setReminders] = useState<SmartReminder[]>([]);
+  const [rescuePending, setRescuePending] = useState(false);
+  const [rescueError, setRescueError] = useState("");
+  const rescueRequest = useRef<AbortController | null>(null);
+  const cancelRescueRequest = () => {
+    rescueRequest.current?.abort();
+    rescueRequest.current = null;
+    setRescuePending(false);
+  };
+  useEffect(() => () => { rescueRequest.current?.abort(); }, []);
   const [showNotificationCenter, setShowNotificationCenter] = useState(false);
   
   // App navigation state
@@ -110,17 +122,16 @@ export default function App() {
     document.documentElement.classList.add("dark");
     safeLocalStorage.setItem("theme", "dark");
 
-    // 2. User Authentication Check
-    const cachedUserRaw = safeLocalStorage.getItem("saved_current_life_saver_user_v1");
-    if (cachedUserRaw) {
-      try {
-        const parsedUser = JSON.parse(cachedUserRaw);
-        setCurrentUser(parsedUser);
-      } catch (err) {
-        console.error("Failed to parse cached user:", err);
-      }
-    }
-    setAuthChecked(true);
+    // Retire insecure legacy credentials; keep legacy workspace content intact.
+    safeLocalStorage.removeItem("saved_life_saver_users_list_v1");
+    safeLocalStorage.removeItem("saved_current_life_saver_user_v1");
+    let active = true;
+    authRequest("me").then(({ user }) => {
+      if (active) setCurrentUser(user);
+    }).catch(() => {}).finally(() => {
+      if (active) setAuthChecked(true);
+    });
+    return () => { active = false; };
   }, []);
 
   // Update document dark class always
@@ -128,81 +139,14 @@ export default function App() {
     document.documentElement.classList.add("dark");
   }, []);
 
-  // Load user-specific cached data whenever currentUser changes
+  // Coach chat stays local to this account and never enters cloud workspace sync.
   useEffect(() => {
     if (!currentUser) {
-      setTasks([]);
-      setTimeBlocks([]);
       setChatHistory([]);
-      setHabits([]);
-      setReminders([]);
       return;
     }
-
-    const emailKey = currentUser.email;
-    const cachedTasks = safeLocalStorage.getItem(`saved_planner_tasks__v1_${emailKey}`);
-    const cachedBlocks = safeLocalStorage.getItem(`saved_time_blocks__v1_${emailKey}`);
+    const emailKey = currentUser.id;
     const cachedChat = safeLocalStorage.getItem(`saved_coach_chat__v1_${emailKey}`);
-    const cachedHabits = safeLocalStorage.getItem(`saved_planner_habits__v1_${emailKey}`);
-    const cachedReminders = safeLocalStorage.getItem(`saved_planner_reminders__v1_${emailKey}`);
-
-    const tomorrowString = new Date(Date.now() + 86450000).toISOString().slice(0, 16);
-    const todayLaterString = new Date(Date.now() + 18000000).toISOString().slice(0, 16);
-    
-    const defaultTasks: Task[] = [
-      {
-        id: "def_1",
-        title: "Urgent Lab Report Submission",
-        dueDate: todayLaterString,
-        importance: "high",
-        estimatedTime: 120,
-        completed: false,
-        notes: "Need to structure discussion section and upload PDF to submission portal. Portal locks at exact time. Don't fall behind!",
-        category: "assignment"
-      },
-      {
-        id: "def_2",
-        title: "Overdue Electricity & Server Bill",
-        dueDate: tomorrowString,
-        importance: "high",
-        estimatedTime: 25,
-        completed: false,
-        notes: "Need to login online, copy payment confirmation code, and verify billing address details to avoid shutoff.",
-        category: "bill"
-      },
-      {
-        id: "def_3",
-        title: "Prep Portfolio for Contract Pitch",
-        dueDate: new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 16),
-        importance: "normal",
-        estimatedTime: 90,
-        completed: false,
-        notes: "Tidy up project slides and double check presentation deck link.",
-        category: "interview"
-      }
-    ];
-
-    const defaultHabits: Habit[] = [
-      {
-        id: "def_habit_1",
-        title: "The 30-Minute Focus Sprint",
-        frequency: "daily",
-        completedDates: [],
-        streak: 0,
-        category: "study",
-        aiCoachingTip: "Commit to single-tasking for 30 minutes with zero notifications. This triggers psychological momentum."
-      },
-      {
-        id: "def_habit_2",
-        title: "Personal Spatial De-clutter",
-        frequency: "daily",
-        completedDates: [],
-        streak: 2,
-        category: "organization",
-        aiCoachingTip: "Spend 2 minutes clearing your primary vision workspace before a task. Reduces visual attention dilution."
-      }
-    ];
-
     const initialChat: ChatMessage[] = [
       {
         sender: "coach",
@@ -211,100 +155,15 @@ export default function App() {
       }
     ];
 
-    const initialReminders: SmartReminder[] = [
-      {
-        id: "rem_1",
-        title: "Acute Deadline Proximity Warn",
-        message: "Urgent Lab Report Submission is due in less than 5 hours. Lumina predicts a 90% risk of rush anxiety. Trigger Rescue Mode now!",
-        type: "warning",
-        timestamp: "Just Now",
-        isRead: false,
-        actionLabel: "Enter Rescue Mode"
-      },
-      {
-        id: "rem_2",
-        title: "Consistent Shield Reminder",
-        message: "Keep your 2-day desk de-clutter streak alive. Clean spaces anchor focused minds.",
-        type: "nudge",
-        timestamp: "2 Hours Ago",
-        isRead: false,
-        actionLabel: "Clear Desk"
-      }
-    ];
 
-    // Load Tasks
-    let tasksLoaded = false;
-    if (cachedTasks) {
-      try {
-        setTasks(JSON.parse(cachedTasks));
-        tasksLoaded = true;
-      } catch (e) {
-        console.error("Failed to parse cached tasks", e);
+    try {
+      const parsed = cachedChat ? JSON.parse(cachedChat) : null;
+      if (Array.isArray(parsed)) {
+        setChatHistory(parsed);
+        return;
       }
-    }
-    if (!tasksLoaded) {
-      setTasks(defaultTasks);
-      safeLocalStorage.setItem(`saved_planner_tasks__v1_${emailKey}`, JSON.stringify(defaultTasks));
-    }
-
-    // Load Blocks
-    let blocksLoaded = false;
-    if (cachedBlocks) {
-      try {
-        setTimeBlocks(JSON.parse(cachedBlocks));
-        blocksLoaded = true;
-      } catch (e) {
-        console.error("Failed to parse cached time blocks", e);
-      }
-    }
-    if (!blocksLoaded) {
-      setTimeBlocks([]);
-    }
-
-    // Load Chat
-    let chatLoaded = false;
-    if (cachedChat) {
-      try {
-        setChatHistory(JSON.parse(cachedChat));
-        chatLoaded = true;
-      } catch (e) {
-        console.error("Failed to parse cached chat", e);
-      }
-    }
-    if (!chatLoaded) {
-      setChatHistory(initialChat);
-      safeLocalStorage.setItem(`saved_coach_chat__v1_${emailKey}`, JSON.stringify(initialChat));
-    }
-
-    // Load Habits
-    let habitsLoaded = false;
-    if (cachedHabits) {
-      try {
-        setHabits(JSON.parse(cachedHabits));
-        habitsLoaded = true;
-      } catch (e) {
-        console.error("Failed to parse cached habits", e);
-      }
-    }
-    if (!habitsLoaded) {
-      setHabits(defaultHabits);
-      safeLocalStorage.setItem(`saved_planner_habits__v1_${emailKey}`, JSON.stringify(defaultHabits));
-    }
-
-    // Load Reminders
-    let remindersLoaded = false;
-    if (cachedReminders) {
-      try {
-        setReminders(JSON.parse(cachedReminders));
-        remindersLoaded = true;
-      } catch (e) {
-        console.error("Failed to parse cached reminders", e);
-      }
-    }
-    if (!remindersLoaded) {
-      setReminders(initialReminders);
-      safeLocalStorage.setItem(`saved_planner_reminders__v1_${emailKey}`, JSON.stringify(initialReminders));
-    }
+    } catch { /* preserve the old cache; use a safe new conversation */ }
+    setChatHistory(initialChat);
   }, [currentUser]);
 
   // Centralized tab change scroll to top
@@ -317,32 +176,23 @@ export default function App() {
   }, [activeNavTab]);
 
   // Logout Handler
-  const handleLogout = () => {
-    setCurrentUser(null);
-    safeLocalStorage.removeItem("saved_current_life_saver_user_v1");
-  };
-
-  // Save changes back to localStorage with user-specific isolation
-  const handleTasksChange = (newTasks: Task[]) => {
-    setTasks(newTasks);
-    if (currentUser) {
-      safeLocalStorage.setItem(`saved_planner_tasks__v1_${currentUser.email}`, JSON.stringify(newTasks));
+  const handleLogout = async () => {
+    try {
+      await authRequest("logout", {});
+      cancelRescueRequest();
+      setRescueError("");
+      setCurrentUser(null);
+      setActiveRescue(null);
+      setActiveNavTab("home");
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : "Could not sign out. Please retry.");
     }
   };
 
-  const handleHabitsChange = (newHabits: Habit[]) => {
-    setHabits(newHabits);
-    if (currentUser) {
-      safeLocalStorage.setItem(`saved_planner_habits__v1_${currentUser.email}`, JSON.stringify(newHabits));
-    }
-  };
-
-  const handleRemindersChange = (newReminders: SmartReminder[]) => {
-    setReminders(newReminders);
-    if (currentUser) {
-      safeLocalStorage.setItem(`saved_planner_reminders__v1_${currentUser.email}`, JSON.stringify(newReminders));
-    }
-  };
+  // The account-scoped workspace serializes cloud writes and preserves offline edits.
+  const handleTasksChange = (newTasks: Task[]) => workspace.update("tasks", newTasks);
+  const handleHabitsChange = (newHabits: Habit[]) => workspace.update("habits", newHabits);
+  const handleRemindersChange = (newReminders: SmartReminder[]) => workspace.update("reminders", newReminders);
 
   const handleAddReminder = (title: string, message: string, type: SmartReminder["type"]) => {
     const newRem: SmartReminder = {
@@ -353,51 +203,45 @@ export default function App() {
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       isRead: false
     };
-    const updated = [newRem, ...reminders];
-    setReminders(updated);
-    if (currentUser) {
-      safeLocalStorage.setItem(`saved_planner_reminders__v1_${currentUser.email}`, JSON.stringify(updated));
-    }
+    workspace.update("reminders", [newRem, ...reminders]);
   };
 
-  const handleBlocksChange = (newBlocks: TimeBlock[]) => {
-    setTimeBlocks(newBlocks);
-    if (currentUser) {
-      safeLocalStorage.setItem(`saved_time_blocks__v1_${currentUser.email}`, JSON.stringify(newBlocks));
-    }
-  };
+  const handleBlocksChange = (newBlocks: TimeBlock[]) => workspace.update("timeBlocks", newBlocks);
 
   const handleChatHistoryChange = (newChat: ChatMessage[]) => {
     setChatHistory(newChat);
     if (currentUser) {
-      safeLocalStorage.setItem(`saved_coach_chat__v1_${currentUser.email}`, JSON.stringify(newChat));
+      safeLocalStorage.setItem(`saved_coach_chat__v1_${currentUser.id}`, JSON.stringify(newChat));
     }
   };
 
 
-  // Launch AI Rescue plan
+  // Every entry point opens the same workspace, with a bounded AI request.
   const triggerRescuePlan = async (taskToRescue: Task) => {
-    setIsAiLoading(true);
+    if (!currentUser || rescueRequest.current || activeRescue || taskToRescue.completed) return;
+    setActiveNavTab("priorities");
+    setShowNotificationCenter(false);
+    setSidebarOpen(false);
+    setRescueError("");
+    if (!validRescueTask(taskToRescue)) {
+      setRescueError("This task needs a title and a positive estimated duration before starting Rescue Mode.");
+      return;
+    }
+    const controller = new AbortController();
+    rescueRequest.current = controller;
+    setRescuePending(true);
     try {
-      const response = await fetch("/api/gemini/rescue-plan", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ task: taskToRescue }),
-      });
-      const data = await response.json();
-      if (data.steps && data.steps.length > 0) {
-        setActiveRescue({
-          task: taskToRescue,
-          steps: data.steps,
-          currentStepIndex: 0,
-          timeRemaining: data.steps[0].duration * 60,
-          isRunning: true,
-        });
-      }
-    } catch (err) {
-      console.error("Failed to generate rescue steps:", err);
+      const plan = await requestRescuePlan(taskToRescue, controller.signal);
+      if (rescueRequest.current !== controller || controller.signal.aborted) return;
+      setActiveNavTab("priorities");
+      setActiveRescue(beginRescue(taskToRescue, plan));
+    } catch {
+      if (!controller.signal.aborted) setRescueError("Could not open Rescue Mode. Please try again.");
     } finally {
-      setIsAiLoading(false);
+      if (rescueRequest.current === controller) {
+        rescueRequest.current = null;
+        setRescuePending(false);
+      }
     }
   };
 
@@ -453,11 +297,14 @@ export default function App() {
       <AuthScreen
         onLoginSuccess={(user) => {
           setCurrentUser(user);
-          safeLocalStorage.setItem("saved_current_life_saver_user_v1", JSON.stringify(user));
         }}
         darkMode={darkMode}
       />
     );
+  }
+
+  if (!workspace.ready) {
+    return <div className="min-h-screen flex items-center justify-center bg-slate-950 text-slate-200" role="status">Loading your workspace…</div>;
   }
 
   return (
@@ -473,6 +320,7 @@ export default function App() {
             onClick={() => setSidebarOpen(!sidebarOpen)}
             className="p-2.5 rounded-xl hover:bg-slate-900 text-slate-400 hover:text-white transition cursor-pointer shrink-0"
             aria-label="Toggle Navigation Sidebar"
+            aria-expanded={sidebarOpen} aria-controls="planner-nav"
           >
             <Menu className="w-5 h-5" />
           </button>
@@ -592,8 +440,8 @@ export default function App() {
         )}
 
         {/* Left Navigation Sidebar */}
-        <aside className={`
-          fixed md:static inset-y-0 left-0 z-30 
+        <aside id="planner-nav" inert={!sidebarOpen} aria-hidden={!sidebarOpen} className={`
+          fixed md:static top-16 left-0 z-30 
           ${sidebarOpen ? "translate-x-0 w-64 border-r border-slate-700" : "-translate-x-full md:-translate-x-full w-0 overflow-hidden border-r-0"} 
           transition-all duration-300 ease-in-out
           flex flex-col shrink-0 bg-slate-950 text-slate-100 h-[calc(100vh-4rem)] overflow-y-auto
@@ -660,6 +508,18 @@ export default function App() {
         <div id="content-panel" className="flex-1 overflow-y-auto min-w-0 scroll-smooth">
           <main className={`max-w-7xl w-full mx-auto ${activeNavTab === "coach" ? "p-3 pt-1 pb-2.5 space-y-3" : "p-6 space-y-6"}`}>
 
+        <div className="flex flex-wrap gap-2 items-center justify-end text-xs text-slate-400" role="status" aria-live="polite">
+          {workspace.status === "guest" ? "Guest: saved on this device" :
+            workspace.status === "saving" || workspace.status === "loading" ? "Syncing workspace…" :
+            workspace.status === "saved" ? "Workspace synced" :
+            workspace.status === "conflict" ? "Workspace changed on another device. Choose which version to keep." :
+            "Cloud sync unavailable. Changes are being kept on this device."}
+          {workspace.status === "conflict" ? <>
+            <button className="border border-slate-600 rounded-md px-2 py-1 hover:bg-slate-800" onClick={() => workspace.resolve("local")}>Keep this device</button>
+            <button className="border border-slate-600 rounded-md px-2 py-1 hover:bg-slate-800" onClick={() => workspace.resolve("cloud")}>Use cloud version</button>
+          </> : (workspace.status === "saved" || workspace.status === "offline") &&
+            <button className="border border-slate-700 rounded-md px-2 py-1 hover:bg-slate-800" onClick={workspace.retry}>{workspace.status === "offline" ? "Retry sync" : "Sync now"}</button>}
+        </div>
         {/* Dynamic Display components rendering */}
         <div className="transition-all duration-300">
           {activeNavTab === "home" && (
@@ -681,22 +541,21 @@ export default function App() {
             />
           )}
 
-          {activeNavTab === "priorities" &&
-            (activeRescue ? (
-              <RescueGuide
-                activeRescue={activeRescue}
-                onUpdateRescue={setActiveRescue}
-                onExitRescue={completeRescuePlan}
-              />
-            ) : (
-              <TaskPrioritizer
-                tasks={tasks}
-                onTasksChange={handleTasksChange}
-                onStartRescue={triggerRescuePlan}
-                isAiLoading={isAiLoading}
-                setIsAiLoading={setIsAiLoading}
-              />
-            ))}
+          {activeNavTab === "priorities" && <>
+            {rescuePending && <div role="status" className="mb-4 rounded-xl border border-rose-900/50 bg-rose-950/25 p-4 flex flex-wrap items-center justify-between gap-2 text-sm text-rose-200">
+              <span>Preparing your rescue plan… A local plan will open if AI is unavailable.</span>
+              <button type="button" className="rounded-lg border border-rose-800 px-3 py-1.5" onClick={cancelRescueRequest}>Cancel</button>
+            </div>}
+            {rescueError && <div role="alert" className="mb-4 rounded-xl border border-rose-900/50 p-4 text-sm text-rose-200">{rescueError}</div>}
+            <TaskPrioritizer
+              tasks={tasks}
+              onTasksChange={handleTasksChange}
+              onStartRescue={triggerRescuePlan}
+              rescuePending={rescuePending}
+              isAiLoading={isAiLoading}
+              setIsAiLoading={setIsAiLoading}
+            />
+          </>}
 
           {activeNavTab === "study-planner" && (
             <AutoStudyPlanner
@@ -707,7 +566,7 @@ export default function App() {
                   title,
                   category: "assignment",
                   importance,
-                  dueDate: new Date(Date.now() + 24 * 3600 * 1000).toISOString().slice(0, 16),
+                  dueDate: localDateTime(new Date(Date.now() + 24 * 3600 * 1000)),
                   estimatedTime: duration,
                   completed: false,
                   notes: "AI study planner generated task"
@@ -829,7 +688,7 @@ export default function App() {
                             setShowNotificationCenter(false);
                             
                             if (rem.actionLabel === "Enter Rescue Mode") {
-                              const highTask = tasks.find(t => !t.completed && t.importance === "high") || tasks.find(t => !t.completed);
+                              const highTask = tasks.find(t => t.id === rem.taskId && !t.completed) || tasks.find(t => !t.completed && t.importance === "high") || tasks.find(t => !t.completed);
                               if (highTask) {
                                 triggerRescuePlan(highTask);
                               } else {
@@ -873,15 +732,18 @@ export default function App() {
         </div>
       )}
 
-      {/* Literal Footer */}
-      <footer className="bg-white dark:bg-slate-900 border-t border-slate-100 dark:border-slate-800 py-4.5 px-6 text-center text-xs text-slate-400 dark:text-slate-500 font-normal shrink-0 mt-12">
-        <div className="max-w-7xl mx-auto flex flex-col md:flex-row justify-between items-center gap-2">
-          <span>The Last-Minute Life Saver • Empowering rapid execution under crisis.</span>
-          <span className="font-sans text-[10px] uppercase tracking-wider text-slate-400 dark:text-slate-500 font-semibold">
-            CREATED BY ADITYA KUMAR
-          </span>
-        </div>
+      <footer className="bg-white dark:bg-slate-900 border-t border-slate-100 dark:border-slate-800 py-4.5 px-6 text-center text-xs text-slate-600 dark:text-slate-400 font-normal shrink-0 mt-12">
+        <p className="max-w-7xl mx-auto leading-relaxed">
+          © 2026 The Last-Minute Life Saver · Designed &amp; Developed by{" "}
+          <a href="https://aditya-portfolio-six-silk.vercel.app/" target="_blank" rel="noopener noreferrer" className="font-semibold text-slate-700 dark:text-slate-300 hover:text-teal-700 dark:hover:text-teal-300 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-500">Aditya Kumar</a>
+        </p>
       </footer>
+
+      {activeRescue && <RescueGuide
+        activeRescue={activeRescue}
+        onUpdateRescue={setActiveRescue}
+        onExitRescue={completeRescuePlan}
+      />}
 
       <VoiceAssistant 
         tasks={tasks} 

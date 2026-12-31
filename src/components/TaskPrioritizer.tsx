@@ -1,4 +1,4 @@
-import React, { useState, useRef } from "react";
+import React, { useState, useRef, useEffect } from "react";
 import { Task } from "../types";
 import VoiceInput from "./VoiceInput";
 import {
@@ -21,6 +21,7 @@ interface TaskPrioritizerProps {
   tasks: Task[];
   onTasksChange: (tasks: Task[]) => void;
   onStartRescue: (task: Task) => void;
+  rescuePending: boolean;
   isAiLoading: boolean;
   setIsAiLoading: (loading: boolean) => void;
 }
@@ -29,9 +30,13 @@ export default function TaskPrioritizer({
   tasks,
   onTasksChange,
   onStartRescue,
+  rescuePending,
   isAiLoading,
   setIsAiLoading,
 }: TaskPrioritizerProps) {
+  const latestTasks = useRef(tasks); latestTasks.current = tasks;
+  const requestRef = useRef<AbortController | null>(null);
+  useEffect(() => () => { requestRef.current?.abort(); if (requestRef.current) setIsAiLoading(false); }, []);
   const dateInputRef = useRef<HTMLInputElement>(null);
   
   // Task input state
@@ -89,17 +94,20 @@ export default function TaskPrioritizer({
 
   const requestAiPrioritization = async () => {
     if (tasks.filter((t) => !t.completed).length === 0) return;
+    const controller = new AbortController(); requestRef.current = controller;
     setIsAiLoading(true);
     try {
       const response = await fetch("/api/gemini/prioritize", {
-        method: "POST",
+        method: "POST", signal: controller.signal,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ tasks: tasks.filter((t) => !t.completed) }),
       });
       const data = await response.json();
-      if (data.prioritizedTasks) {
+      if (!response.ok) throw new Error(data.error || "Could not prioritize tasks.");
+      if (controller.signal.aborted) return;
+      if (Array.isArray(data.prioritizedTasks)) {
         // Merge AI scores back to main tasks list
-        const updated = tasks.map((t) => {
+        const updated = latestTasks.current.map((t) => {
           const matched = data.prioritizedTasks.find(
             (pt: any) => pt.id === t.id,
           );
@@ -109,6 +117,7 @@ export default function TaskPrioritizer({
               priorityScore: matched.priorityScore,
               quadrant: matched.quadrant,
               explanation: matched.explanation,
+              delayRisk: matched.delayRisk, delayReasoning: matched.delayReasoning,
             };
           }
           return t;
@@ -119,9 +128,9 @@ export default function TaskPrioritizer({
         setActiveTab("list");
       }
     } catch (err) {
-      console.error(err);
+      if (!controller.signal.aborted) setCoachInsight(err instanceof Error ? err.message : "Could not prioritize tasks. Retry.");
     } finally {
-      setIsAiLoading(false);
+      if (requestRef.current === controller && !controller.signal.aborted) { requestRef.current = null; setIsAiLoading(false); }
     }
   };
 
@@ -470,6 +479,7 @@ export default function TaskPrioritizer({
                   ).length > 0 && (
                     <div className="relative p-[1.5px] rounded-xl bg-gradient-to-r from-amber-400 via-rose-500 to-red-500 shadow-md shadow-rose-950/30 hover:scale-[1.03] transition-all duration-300 self-start mt-2 shrink-0">
                       <button
+                        disabled={rescuePending}
                         onClick={() => {
                           const topTask = activeTasks.find(
                             (t) =>
@@ -481,7 +491,7 @@ export default function TaskPrioritizer({
                         className="w-full min-w-[130px] h-[36px] px-3.5 bg-slate-900 hover:bg-rose-600 text-rose-400 hover:text-white text-xs font-bold rounded-[10.5px] transition-all duration-200 cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap"
                       >
                         <Zap className="w-3.5 h-3.5 text-rose-500 group-hover:text-white shrink-0 fill-amber-300/30" />
-                        Instant AI Rescue
+                        {rescuePending ? "Preparing…" : "Instant AI Rescue"}
                       </button>
                     </div>
                   )}
@@ -791,11 +801,12 @@ export default function TaskPrioritizer({
                             <div className="flex items-center gap-1.5 self-center">
                               <div className="relative p-[1.5px] rounded-xl bg-gradient-to-r from-amber-400 via-rose-500 to-red-500 shadow-lg shadow-rose-950/40 hover:scale-[1.03] transition-all duration-300 shrink-0">
                                 <button
+                                  disabled={rescuePending}
                                   onClick={() => onStartRescue(task)}
                                   className="w-full min-w-[130px] h-[36px] px-3.5 bg-slate-900 hover:bg-rose-600 text-rose-400 hover:text-white text-xs font-bold rounded-[10.5px] transition-all duration-200 flex items-center justify-center gap-1.5 shrink-0 cursor-pointer whitespace-nowrap"
                                 >
                                   <Zap className="w-3.5 h-3.5 text-rose-500 group-hover:text-white shrink-0 fill-amber-300/30" />
-                                  Rescue Mode
+                                  {rescuePending ? "Preparing…" : "Rescue Mode"}
                                 </button>
                               </div>
                               <button

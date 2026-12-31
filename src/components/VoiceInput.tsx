@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { Mic, MicOff, AlertCircle } from "lucide-react";
 
 interface VoiceInputProps {
@@ -12,6 +12,7 @@ export default function VoiceInput({ onTranscript, placeholder = "Listening...",
   const [errorMsg, setErrorMsg] = useState("");
   const [recognition, setRecognition] = useState<any>(null);
 
+  const callback=useRef(onTranscript); callback.current=onTranscript;
   useEffect(() => {
     try {
       // Check browser compatibility safely
@@ -30,7 +31,7 @@ export default function VoiceInput({ onTranscript, placeholder = "Listening...",
         rec.onresult = (event: any) => {
           const resultText = event.results[0][0].transcript;
           if (resultText) {
-            onTranscript(resultText);
+            callback.current(resultText);
           }
           setIsListening(false);
         };
@@ -50,11 +51,12 @@ export default function VoiceInput({ onTranscript, placeholder = "Listening...",
         };
 
         setRecognition(rec);
+        return () => { rec.onresult=null; rec.onend=null; rec.onerror=null; try { rec.abort(); } catch {} };
       }
     } catch (err) {
       console.warn("SpeechRecognition is restricted or unsupported in this sandbox:", err);
     }
-  }, [onTranscript]);
+  }, []);
 
   const toggleListening = (e: React.MouseEvent) => {
     e.preventDefault();

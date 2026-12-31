@@ -1,3 +1,4 @@
+import { habitStreak } from "../utils/localDates";
 import React, { useState } from "react";
 import { motion } from "motion/react";
 import { 
@@ -52,7 +53,7 @@ export default function DashboardOverview({
   const totalWorkMinutes = activeTasks.reduce((sum, t) => sum + t.estimatedTime, 0);
 
   // Calculate highest habit streak
-  const maxStreak = habits.length > 0 ? Math.max(...habits.map((h) => h.streak)) : 0;
+  const maxStreak = habits.length > 0 ? Math.max(...habits.map((h) => habitStreak(h.completedDates,h.frequency))) : 0;
   const unreadRemindersCount = reminders.filter((r) => !r.isRead).length;
 
   const handleQuickAdd = (e: React.FormEvent) => {

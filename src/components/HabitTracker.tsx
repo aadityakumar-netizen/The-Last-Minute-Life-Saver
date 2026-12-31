@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { localDate, completionCycle, habitStreak } from "../utils/localDates";
 import { Habit } from "../types";
 import {
   Sparkles,
@@ -76,23 +77,24 @@ export default function HabitTracker({
   };
 
   const toggleHabitToday = (habitId: string) => {
-    const todayStr = new Date().toISOString().slice(0, 10); // YYYY-MM-DD
+    const todayStr = localDate(); // YYYY-MM-DD
 
     const updated = habits.map((h) => {
       if (h.id !== habitId) return h;
 
       const completedDates = [...h.completedDates];
-      const index = completedDates.indexOf(todayStr);
+      const currentCycle=completionCycle(todayStr,h.frequency);
+      const index = completedDates.findIndex(d=>completionCycle(d,h.frequency)===currentCycle);
       let newStreak = h.streak;
 
       if (index > -1) {
         // Toggle off (Undo completion for today)
-        completedDates.splice(index, 1);
-        newStreak = Math.max(0, newStreak - 1);
+        for(let i=completedDates.length-1;i>=0;i--) if(completionCycle(completedDates[i],h.frequency)===currentCycle) completedDates.splice(i,1);
+        newStreak = habitStreak(completedDates,h.frequency,todayStr);
       } else {
         // Toggle on (Complete for today)
         completedDates.push(todayStr);
-        newStreak += 1;
+        newStreak = habitStreak(completedDates,h.frequency,todayStr);
 
         // Trigger smart celebratory sound & nudge
         try {
@@ -203,7 +205,7 @@ export default function HabitTracker({
     mindset: "Pacing & Mindfulness",
   };
 
-  const todayStr = new Date().toISOString().slice(0, 10);
+  const todayStr = localDate();
 
   return (
     <div id="habits-section" className="space-y-6">
@@ -232,7 +234,7 @@ export default function HabitTracker({
           </span>
           <div>
             <div className="text-2xl font-black tracking-tight leading-none">
-              {habits.reduce((acc, curr) => acc + (curr.streak > 0 ? 1 : 0), 0)}
+              {habits.reduce((acc, curr) => acc + (habitStreak(curr.completedDates,curr.frequency,todayStr) > 0 ? 1 : 0), 0)}
             </div>
             <span className="text-[9px] uppercase tracking-wider font-bold text-slate-400 block mt-1">
               Active Armor Streaks
@@ -273,7 +275,7 @@ export default function HabitTracker({
               <div className="space-y-3">
                 {habits.map((habit) => {
                   const isCompletedToday =
-                    habit.completedDates.includes(todayStr);
+                    habit.completedDates.some(d=>completionCycle(d,habit.frequency)===completionCycle(todayStr,habit.frequency));
 
                   return (
                     <div
@@ -314,10 +316,10 @@ export default function HabitTracker({
                               {categoryLabels[habit.category]}
                             </span>
 
-                            {habit.streak > 0 && (
+                            {habitStreak(habit.completedDates,habit.frequency,todayStr) > 0 && (
                               <span className="animate-pulse flex items-center gap-0.5 text-[10px] font-extrabold text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/30 border border-amber-100 dark:border-amber-900/40 px-1.5 py-0.2 rounded">
                                 <Flame className="w-3.5 h-3.5 fill-amber-500 text-amber-600 dark:text-amber-450" />
-                                {habit.streak} DAYS
+                                {habitStreak(habit.completedDates,habit.frequency,todayStr)} {habit.frequency === "weekly" ? "WEEKS" : "DAYS"}
                               </span>
                             )}
                           </div>
