@@ -40,7 +40,7 @@ Never put database or Gemini credentials in VITE_ variables or commit them to Gi
 The database name in the URI must match the environment exactly. Missing or wrong
 configuration cannot fall back to another database. Redeploy after adding variables.
 GET /api/health reports database readiness and whether an AI key is configured, without
-returning credentials. AI features use rule-based fallbacks when the key is absent.
+returning credentials. AI features use rule-based fallbacks when the key is absent. Rescue Mode also opens a validated, time-bounded local plan when the AI response is invalid, unavailable, rate-limited, or too slow; source is labeled in the rescue interface. The timer supports pause, resume, skip, and explicit task completion.
 Google Calendar also requires the exact deployment origin plus /auth/callback on the
 Google OAuth client. Live AI and Calendar require separate integration testing.
 

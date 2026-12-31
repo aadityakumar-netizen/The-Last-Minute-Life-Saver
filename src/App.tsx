@@ -1,8 +1,10 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { safeLocalStorage } from "./utils/safeStorage";
 import { authRequest } from "./utils/authApi";
+import { beginRescue, validRescueTask } from "./utils/rescuePlan";
+import { requestRescuePlan } from "./utils/rescueClient";
 import { useWorkspace } from "./utils/useWorkspace";
-import { Task, RescueStep, ActiveRescue, ChatMessage, TimeBlock, Habit, SmartReminder, User } from "./types";
+import { Task, ActiveRescue, ChatMessage, TimeBlock, Habit, SmartReminder, User } from "./types";
 import TaskPrioritizer from "./components/TaskPrioritizer";
 import TimeBlockScheduler from "./components/TimeBlockScheduler";
 import AutoStudyPlanner from "./components/AutoStudyPlanner";
@@ -92,6 +94,15 @@ export default function App() {
   const { tasks, habits, timeBlocks, reminders } = workspace.data;
   const [chatHistory, setChatHistory] = useState<ChatMessage[]>([]);
   const [activeRescue, setActiveRescue] = useState<ActiveRescue | null>(null);
+  const [rescuePending, setRescuePending] = useState(false);
+  const [rescueError, setRescueError] = useState("");
+  const rescueRequest = useRef<AbortController | null>(null);
+  const cancelRescueRequest = () => {
+    rescueRequest.current?.abort();
+    rescueRequest.current = null;
+    setRescuePending(false);
+  };
+  useEffect(() => () => { rescueRequest.current?.abort(); }, []);
   const [showNotificationCenter, setShowNotificationCenter] = useState(false);
   
   // App navigation state
@@ -167,6 +178,8 @@ export default function App() {
   const handleLogout = async () => {
     try {
       await authRequest("logout", {});
+      cancelRescueRequest();
+      setRescueError("");
       setCurrentUser(null);
       setActiveRescue(null);
       setActiveNavTab("home");
@@ -202,29 +215,32 @@ export default function App() {
   };
 
 
-  // Launch AI Rescue plan
+  // Every entry point opens the same workspace, with a bounded AI request.
   const triggerRescuePlan = async (taskToRescue: Task) => {
-    setIsAiLoading(true);
+    if (!currentUser || rescueRequest.current || activeRescue || taskToRescue.completed) return;
+    setActiveNavTab("priorities");
+    setShowNotificationCenter(false);
+    setSidebarOpen(false);
+    setRescueError("");
+    if (!validRescueTask(taskToRescue)) {
+      setRescueError("This task needs a title and a positive estimated duration before starting Rescue Mode.");
+      return;
+    }
+    const controller = new AbortController();
+    rescueRequest.current = controller;
+    setRescuePending(true);
     try {
-      const response = await fetch("/api/gemini/rescue-plan", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ task: taskToRescue }),
-      });
-      const data = await response.json();
-      if (data.steps && data.steps.length > 0) {
-        setActiveRescue({
-          task: taskToRescue,
-          steps: data.steps,
-          currentStepIndex: 0,
-          timeRemaining: data.steps[0].duration * 60,
-          isRunning: true,
-        });
-      }
-    } catch (err) {
-      console.error("Failed to generate rescue steps:", err);
+      const plan = await requestRescuePlan(taskToRescue, controller.signal);
+      if (rescueRequest.current !== controller || controller.signal.aborted) return;
+      setActiveNavTab("priorities");
+      setActiveRescue(beginRescue(taskToRescue, plan));
+    } catch {
+      if (!controller.signal.aborted) setRescueError("Could not open Rescue Mode. Please try again.");
     } finally {
-      setIsAiLoading(false);
+      if (rescueRequest.current === controller) {
+        rescueRequest.current = null;
+        setRescuePending(false);
+      }
     }
   };
 
@@ -523,22 +539,21 @@ export default function App() {
             />
           )}
 
-          {activeNavTab === "priorities" &&
-            (activeRescue ? (
-              <RescueGuide
-                activeRescue={activeRescue}
-                onUpdateRescue={setActiveRescue}
-                onExitRescue={completeRescuePlan}
-              />
-            ) : (
-              <TaskPrioritizer
-                tasks={tasks}
-                onTasksChange={handleTasksChange}
-                onStartRescue={triggerRescuePlan}
-                isAiLoading={isAiLoading}
-                setIsAiLoading={setIsAiLoading}
-              />
-            ))}
+          {activeNavTab === "priorities" && <>
+            {rescuePending && <div role="status" className="mb-4 rounded-xl border border-rose-900/50 bg-rose-950/25 p-4 flex flex-wrap items-center justify-between gap-2 text-sm text-rose-200">
+              <span>Preparing your rescue plan… A local plan will open if AI is unavailable.</span>
+              <button type="button" className="rounded-lg border border-rose-800 px-3 py-1.5" onClick={cancelRescueRequest}>Cancel</button>
+            </div>}
+            {rescueError && <div role="alert" className="mb-4 rounded-xl border border-rose-900/50 p-4 text-sm text-rose-200">{rescueError}</div>}
+            <TaskPrioritizer
+              tasks={tasks}
+              onTasksChange={handleTasksChange}
+              onStartRescue={triggerRescuePlan}
+              rescuePending={rescuePending}
+              isAiLoading={isAiLoading}
+              setIsAiLoading={setIsAiLoading}
+            />
+          </>}
 
           {activeNavTab === "study-planner" && (
             <AutoStudyPlanner
@@ -671,7 +686,7 @@ export default function App() {
                             setShowNotificationCenter(false);
                             
                             if (rem.actionLabel === "Enter Rescue Mode") {
-                              const highTask = tasks.find(t => !t.completed && t.importance === "high") || tasks.find(t => !t.completed);
+                              const highTask = tasks.find(t => t.id === rem.taskId && !t.completed) || tasks.find(t => !t.completed && t.importance === "high") || tasks.find(t => !t.completed);
                               if (highTask) {
                                 triggerRescuePlan(highTask);
                               } else {
@@ -724,6 +739,12 @@ export default function App() {
           </span>
         </div>
       </footer>
+
+      {activeRescue && <RescueGuide
+        activeRescue={activeRescue}
+        onUpdateRescue={setActiveRescue}
+        onExitRescue={completeRescuePlan}
+      />}
 
       <VoiceAssistant 
         tasks={tasks} 

@@ -56,6 +56,10 @@ export interface ActiveRescue {
   currentStepIndex: number;
   timeRemaining: number; // in seconds
   isRunning: boolean;
+  endsAt?: number; // wall-clock deadline for the active block
+  finished?: boolean;
+  source: "ai" | "local";
+  notice?: string;
 }
 
 export interface ChatMessage {

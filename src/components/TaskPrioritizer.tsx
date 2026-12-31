@@ -21,6 +21,7 @@ interface TaskPrioritizerProps {
   tasks: Task[];
   onTasksChange: (tasks: Task[]) => void;
   onStartRescue: (task: Task) => void;
+  rescuePending: boolean;
   isAiLoading: boolean;
   setIsAiLoading: (loading: boolean) => void;
 }
@@ -29,6 +30,7 @@ export default function TaskPrioritizer({
   tasks,
   onTasksChange,
   onStartRescue,
+  rescuePending,
   isAiLoading,
   setIsAiLoading,
 }: TaskPrioritizerProps) {
@@ -470,6 +472,7 @@ export default function TaskPrioritizer({
                   ).length > 0 && (
                     <div className="relative p-[1.5px] rounded-xl bg-gradient-to-r from-amber-400 via-rose-500 to-red-500 shadow-md shadow-rose-950/30 hover:scale-[1.03] transition-all duration-300 self-start mt-2 shrink-0">
                       <button
+                        disabled={rescuePending}
                         onClick={() => {
                           const topTask = activeTasks.find(
                             (t) =>
@@ -481,7 +484,7 @@ export default function TaskPrioritizer({
                         className="w-full min-w-[130px] h-[36px] px-3.5 bg-slate-900 hover:bg-rose-600 text-rose-400 hover:text-white text-xs font-bold rounded-[10.5px] transition-all duration-200 cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap"
                       >
                         <Zap className="w-3.5 h-3.5 text-rose-500 group-hover:text-white shrink-0 fill-amber-300/30" />
-                        Instant AI Rescue
+                        {rescuePending ? "Preparing…" : "Instant AI Rescue"}
                       </button>
                     </div>
                   )}
@@ -791,11 +794,12 @@ export default function TaskPrioritizer({
                             <div className="flex items-center gap-1.5 self-center">
                               <div className="relative p-[1.5px] rounded-xl bg-gradient-to-r from-amber-400 via-rose-500 to-red-500 shadow-lg shadow-rose-950/40 hover:scale-[1.03] transition-all duration-300 shrink-0">
                                 <button
+                                  disabled={rescuePending}
                                   onClick={() => onStartRescue(task)}
                                   className="w-full min-w-[130px] h-[36px] px-3.5 bg-slate-900 hover:bg-rose-600 text-rose-400 hover:text-white text-xs font-bold rounded-[10.5px] transition-all duration-200 flex items-center justify-center gap-1.5 shrink-0 cursor-pointer whitespace-nowrap"
                                 >
                                   <Zap className="w-3.5 h-3.5 text-rose-500 group-hover:text-white shrink-0 fill-amber-300/30" />
-                                  Rescue Mode
+                                  {rescuePending ? "Preparing…" : "Rescue Mode"}
                                 </button>
                               </div>
                               <button

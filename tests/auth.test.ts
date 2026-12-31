@@ -73,6 +73,22 @@ test("database integration and API gateway", { skip: !uri }, async (t) => {
     assert.equal(res.status, 200);
     assert.equal(res.headers.get("cache-control"), "no-store");
   });
+  await t.test("Rescue Mode rewrite returns a usable bounded plan and protects the AI endpoint", async () => {
+    const task = { id: "rescue", title: "Finish homework", estimatedTime: 4, dueDate: new Date().toISOString(), category: "assignment" };
+    assert.equal((await api("/api/gemini/rescue-plan", {task}, "")).status, 401);
+    assert.equal((await api("/api/gemini/rescue-plan", {task}, cookie, "https://evil.example")).status, 403);
+    assert.equal((await api("/api/gemini/rescue-plan", {task: {...task, estimatedTime: 0}})).status, 400);
+    const res = await api("/api/index?route=/api/gemini/rescue-plan", {task});
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get("cache-control"), "no-store");
+    const plan = await res.json();
+    assert.equal(plan.source, "local");
+    assert.ok(plan.steps.length > 0);
+    assert.equal(plan.steps.reduce((sum: number, step: {duration: number}) => sum + step.duration, 0), 4);
+    const guest = await api("/api/auth/guest", {}, "");
+    const guestCookie = guest.headers.get("set-cookie")!.split(";")[0];
+    assert.equal((await api("/api/gemini/rescue-plan", {task}, guestCookie)).status, 200);
+  });
   await t.test("logout revokes session, wrong password fails, correct login rotates cookie", async () => {
     const old = cookie;
     assert.equal((await api("/api/auth/logout", {})).status, 200);

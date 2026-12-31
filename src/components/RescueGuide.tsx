@@ -1,5 +1,7 @@
-import React, { useState, useEffect, useRef } from "react";
-import { ActiveRescue, Task, RescueStep } from "../types";
+import React, { useState, useEffect } from "react";
+import { createPortal } from "react-dom";
+import { nextRescueStep, tickRescue, toggleRescueTimer } from "../utils/rescuePlan";
+import { ActiveRescue } from "../types";
 import { 
   Play, 
   Pause, 
@@ -20,7 +22,7 @@ import {
 
 interface RescueGuideProps {
   activeRescue: ActiveRescue;
-  onUpdateRescue: (rescue: ActiveRescue) => void;
+  onUpdateRescue: React.Dispatch<React.SetStateAction<ActiveRescue | null>>;
   onExitRescue: (completed: boolean) => void;
 }
 
@@ -35,8 +37,6 @@ export default function RescueGuide({
   // Audio state
   const [soundEnabled, setSoundEnabled] = useState(true);
   
-  // Timer Reference
-  const timerRef = useRef<NodeJS.Timeout | null>(null);
 
   // Trigger web voice text speech
   const speakText = (text: string) => {
@@ -64,93 +64,26 @@ export default function RescueGuide({
     }
   };
 
-  // On Step Change, speak instruction
+  // Voice is optional; unavailable speech never blocks the timer.
   useEffect(() => {
-    if (currentStep) {
-      speakText(`Step ${currentStepIndex + 1}: ${currentStep.title}. Mantra to focus: ${currentStep.mentalFocus}`);
+    if (soundEnabled) {
+      if (activeRescue.finished) speakText("You have reached the end of the plan. Check your work and mark it done when ready.");
+      else if (currentStep) speakText(`Step ${currentStepIndex + 1}: ${currentStep.title}. Focus: ${currentStep.mentalFocus}`);
     }
-  }, [currentStepIndex]);
+    return () => { try { window.speechSynthesis?.cancel(); } catch {} };
+  }, [currentStepIndex, soundEnabled, activeRescue.finished]);
 
-  // Main countdown logical effect
+  // A wall-clock deadline avoids timer drift when the browser throttles ticks.
   useEffect(() => {
-    if (isRunning) {
-      timerRef.current = setInterval(() => {
-        if (timeRemaining > 0) {
-          onUpdateRescue({
-            ...activeRescue,
-            timeRemaining: timeRemaining - 1
-          });
-        } else {
-          // Play buzzer, progress to next step automatically
-          try {
-            const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext;
-            if (AudioContextClass) {
-              const ctx = new AudioContextClass();
-              const osc = ctx.createOscillator();
-              const gain = ctx.createGain();
-              osc.connect(gain);
-              gain.connect(ctx.destination);
-              osc.frequency.setValueAtTime(520, ctx.currentTime);
-              gain.gain.setValueAtTime(0.3, ctx.currentTime);
-              osc.start();
-              osc.stop(ctx.currentTime + 0.3);
-            }
-          } catch (e) {}
+    if (!isRunning || activeRescue.finished) return;
+    const tick = () => onUpdateRescue(previous => previous ? tickRescue(previous) : null);
+    const interval = setInterval(tick, 250);
+    document.addEventListener("visibilitychange", tick);
+    return () => { clearInterval(interval); document.removeEventListener("visibilitychange", tick); };
+  }, [isRunning, activeRescue.finished, onUpdateRescue]);
 
-          if (currentStepIndex < steps.length - 1) {
-            const nextIdx = currentStepIndex + 1;
-            speakText(`Great progress! Moving on to Step ${nextIdx + 1}: ${steps[nextIdx].title}`);
-            onUpdateRescue({
-              ...activeRescue,
-              currentStepIndex: nextIdx,
-              timeRemaining: steps[nextIdx].duration * 60,
-              isRunning: true // keep running next block
-            });
-          } else {
-            // End of plan reached
-            speakText("Phenomenal work! You have finished all steps. Time to submit!");
-            onUpdateRescue({
-              ...activeRescue,
-              isRunning: false,
-              timeRemaining: 0
-            });
-          }
-        }
-      }, 1000);
-    } else {
-      if (timerRef.current) clearInterval(timerRef.current);
-    }
-
-    return () => {
-      if (timerRef.current) clearInterval(timerRef.current);
-    };
-  }, [isRunning, timeRemaining, currentStepIndex]);
-
-  const toggleTimer = () => {
-    onUpdateRescue({
-      ...activeRescue,
-      isRunning: !isRunning
-    });
-  };
-
-  const skipStep = () => {
-    if (currentStepIndex < steps.length - 1) {
-      const nextIdx = currentStepIndex + 1;
-      onUpdateRescue({
-        ...activeRescue,
-        currentStepIndex: nextIdx,
-        timeRemaining: steps[nextIdx].duration * 60,
-        isRunning
-      });
-    } else {
-      // Completed last step
-      onUpdateRescue({
-        ...activeRescue,
-        isRunning: false,
-        timeRemaining: 0
-      });
-    }
-  };
+  const toggleTimer = () => onUpdateRescue(previous => previous ? toggleRescueTimer(previous) : null);
+  const skipStep = () => onUpdateRescue(previous => previous && !previous.finished ? nextRescueStep(previous) : previous);
 
   const finishTaskNow = () => {
     onExitRescue(true);
@@ -171,12 +104,12 @@ export default function RescueGuide({
     ? (currentStep.duration * 60 - timeRemaining) / (currentStep.duration * 60)
     : 1;
 
-  return (
-    <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-md z-50 flex items-center justify-center p-4">
-      <div className="bg-white dark:bg-slate-900 rounded-3xl w-full max-w-4xl shadow-2xl border border-slate-100 dark:border-slate-800 flex flex-col md:flex-row overflow-hidden max-h-[90vh]">
+  return createPortal(
+    <div role="dialog" aria-modal="true" aria-label="Rescue Mode" className="fixed inset-0 bg-slate-900/70 backdrop-blur-md z-[80] flex items-center justify-center p-3 md:p-4">
+      <div className="bg-white dark:bg-slate-900 rounded-3xl w-full max-w-4xl shadow-2xl border border-slate-100 dark:border-slate-800 flex flex-col md:flex-row overflow-y-auto md:overflow-hidden max-h-[90dvh]">
         
         {/* Left pane: Active visual timer clock */}
-        <div className="md:w-5/12 bg-slate-900 text-white p-8 flex flex-col justify-between items-center text-center relative overflow-hidden">
+        <div className="md:w-5/12 shrink-0 bg-slate-900 text-white p-4 md:p-8 flex flex-col justify-between items-center text-center relative overflow-hidden">
           
           {/* Top meta row */}
           <div className="w-full flex justify-between items-center z-10">
@@ -193,9 +126,9 @@ export default function RescueGuide({
           </div>
 
           {/* Core high urgency timer progress visualization */}
-          <div className="my-8 relative flex items-center justify-center">
+          <div className="my-4 md:my-8 relative flex items-center justify-center">
             {/* Base SVG Ring */}
-            <svg className="w-56 h-56 transform -rotate-90">
+            <svg viewBox="0 0 224 224" className="w-48 h-48 md:w-56 md:h-56 transform -rotate-90">
               <circle
                 cx="112"
                 cy="112"
@@ -227,11 +160,11 @@ export default function RescueGuide({
               {isRunning ? (
                 <span className="text-[9px] text-emerald-400 font-bold tracking-widest mt-1.5 flex items-center gap-1">
                   <span className="w-1.5 h-1.5 bg-emerald-400 rounded-full animate-ping"></span>
-                  LIVE ENGINE
+                  TIMER RUNNING
                 </span>
               ) : (
                 <span className="text-[9px] text-amber-400 font-semibold tracking-widest mt-1.5">
-                  IDLE MODE
+                  {activeRescue.finished ? "PLAN FINISHED" : "PAUSED"}
                 </span>
               )}
             </div>
@@ -267,7 +200,7 @@ export default function RescueGuide({
         </div>
 
         {/* Right pane: Step breakdown checklists and actions */}
-        <div className="md:w-7/12 p-8 flex flex-col justify-between overflow-y-auto">
+        <div className="md:w-7/12 p-4 md:p-8 flex flex-col justify-between md:overflow-y-auto">
           
           <div className="space-y-6">
             <div>
@@ -283,11 +216,15 @@ export default function RescueGuide({
               </p>
             </div>
 
+            <p role="status" className="rounded-lg border border-slate-700 px-3 py-2 text-xs text-slate-500 dark:text-slate-300">
+              {activeRescue.source === "ai" ? "AI-generated rescue plan" : activeRescue.notice || "Local rescue plan"}
+            </p>
+
             {/* Microstep interactive checklists */}
             <div className="space-y-3.5">
               {steps.map((st, index) => {
-                const isActive = index === currentStepIndex;
-                const isCompleted = index < currentStepIndex;
+                const isActive = index === currentStepIndex && !activeRescue.finished;
+                const isCompleted = activeRescue.finished || index < currentStepIndex;
                 
                 return (
                   <div
@@ -343,6 +280,7 @@ export default function RescueGuide({
           <div className="border-t border-slate-100 dark:border-slate-850 pt-6 mt-6 flex flex-col sm:flex-row gap-3 items-center justify-between">
             <div className="flex gap-2">
               <button
+                disabled={activeRescue.finished}
                 onClick={toggleTimer}
                 className={`px-5 py-2.5 rounded-xl font-semibold text-sm transition flex items-center gap-2 cursor-pointer ${
                   isRunning 
@@ -358,12 +296,13 @@ export default function RescueGuide({
                 ) : (
                   <>
                     <Play className="w-4 h-4 fill-white" />
-                    Resume block
+                    {activeRescue.finished ? "Plan finished" : "Resume block"}
                   </>
                 )}
               </button>
 
               <button
+                disabled={activeRescue.finished}
                 onClick={skipStep}
                 className="px-4 py-2.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 font-medium text-sm rounded-xl transition flex items-center gap-1.5 cursor-pointer"
               >
@@ -385,6 +324,6 @@ export default function RescueGuide({
         </div>
 
       </div>
-    </div>
+    </div>, document.body
   );
 }
