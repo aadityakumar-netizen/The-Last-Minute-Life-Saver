@@ -22,13 +22,12 @@ export function databaseConfig(env = process.env) {
   if (!env.MONGODB_URI) throw new DatabaseConfigError("MISSING_URI");
   if (!env.MONGODB_DB) throw new DatabaseConfigError("MISSING_DATABASE_NAME");
   if (env.MONGODB_DB !== required) throw new DatabaseConfigError("DATABASE_NAME_MISMATCH");
-  let parsed: URL;
-  let uriDatabase: string;
+  // MongoDB's parser supports both SRV and standard replica-set URIs. Generic
+  // URL parsers reject the comma-separated host:port list in the latter.
+  let uriDatabase: string | undefined;
   try {
-    parsed = new URL(env.MONGODB_URI);
-    uriDatabase = decodeURIComponent(parsed.pathname.slice(1));
+    uriDatabase = new MongoClient(env.MONGODB_URI).options.dbName;
   } catch { throw new DatabaseConfigError("INVALID_URI"); }
-  if (!["mongodb:", "mongodb+srv:"].includes(parsed.protocol)) throw new DatabaseConfigError("INVALID_URI");
   if (uriDatabase !== required) throw new DatabaseConfigError("URI_DATABASE_MISMATCH");
   return { uri: env.MONGODB_URI, name: required };
 }
