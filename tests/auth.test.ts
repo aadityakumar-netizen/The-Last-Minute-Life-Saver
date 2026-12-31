@@ -73,6 +73,24 @@ test("database integration and API gateway", { skip: !uri }, async (t) => {
     assert.equal(res.status, 200);
     assert.equal(res.headers.get("cache-control"), "no-store");
   });
+  await t.test("Planning API validates inputs and all offline features", async () => {
+    const task={id:"long",title:"Practice DSA",dueDate:"2027-01-02T17:00",importance:"high",estimatedTime:135};
+    assert.equal((await api("/api/gemini/prioritize",{tasks:[null]})).status,400);
+    assert.equal((await api("/api/gemini/auto-schedule",{tasks:[task],startHour:20,endHour:8})).status,400);
+    const schedule=await (await api("/api/gemini/auto-schedule",{tasks:[task],startHour:8,endHour:12})).json();
+    assert.equal(schedule.isFallback,true);
+    assert.equal(schedule.timeBlocks.filter(b=>b.taskId==="long").reduce((n,b)=>n+b.duration,0),135);
+    assert.equal((await api("/api/gemini/study-blueprint",{studySubject:"DSA",availableHours:999999})).status,400);
+    const single=await (await api("/api/gemini/study-blueprint",{studySubject:"DSA",availableHours:1,planType:"single"})).json();
+    assert.equal(single.planType,"single");
+    assert.equal(single.sessions.reduce((n,b)=>n+b.duration,0),60);
+    const multi=await (await api("/api/gemini/study-blueprint",{studySubject:"DSA in 10 days",planType:"multi",targetDays:2})).json();
+    assert.equal(multi.multiDayPlan.length,2);
+    const chat=await (await api("/api/gemini/chat",{message:"Add task study arrays for 30 minutes"})).json();
+    assert.equal(chat.action,"add_task");
+    assert.equal(chat.taskData.estimatedTime,30);
+    assert.equal((await api("/api/gemini/chat",{message:123})).status,400);
+  });
   await t.test("Rescue Mode rewrite returns a usable bounded plan and protects the AI endpoint", async () => {
     const task = { id: "rescue", title: "Finish homework", estimatedTime: 4, dueDate: new Date().toISOString(), category: "assignment" };
     assert.equal((await api("/api/gemini/rescue-plan", {task}, "")).status, 401);

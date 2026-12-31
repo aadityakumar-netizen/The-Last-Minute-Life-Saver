@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
+import { localDateTime } from "../utils/localDates";
 import { ChatMessage, Task } from "../types";
 import VoiceInput from "./VoiceInput";
 import {
@@ -37,6 +38,9 @@ export default function CompanionChat({
   const [loading, setLoading] = useState(false);
   const [pendingParsedTask, setPendingParsedTask] = useState<any>(null);
 
+  const active = useRef(true);
+  const requestRef = useRef<AbortController | null>(null);
+  useEffect(() => { active.current=true; return () => { active.current=false; requestRef.current?.abort(); }; }, []);
   const bottomRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -45,6 +49,8 @@ export default function CompanionChat({
 
   const sendMessage = async (text: string) => {
     if (!text.trim() || loading) return;
+    setPendingParsedTask(null);
+    const controller=new AbortController(); requestRef.current=controller;
 
     const userMsg: ChatMessage = {
       sender: "user",
@@ -62,7 +68,7 @@ export default function CompanionChat({
 
     try {
       const response = await fetch("/api/gemini/chat", {
-        method: "POST",
+        method: "POST", signal:controller.signal,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           message: text,
@@ -71,11 +77,13 @@ export default function CompanionChat({
         }),
       });
       const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Coach request failed.");
+      if (!active.current || controller.signal.aborted) return;
 
       const coachMsg: ChatMessage = {
         sender: "coach",
         text:
-          data.reply || "I am right here with you. What should we tackle next?",
+          (data.isFallback ? "Local coach · " : "") + data.reply,
         timestamp: new Date().toLocaleTimeString([], {
           hour: "2-digit",
           minute: "2-digit",
@@ -86,15 +94,24 @@ export default function CompanionChat({
 
       // Check if Lumina parsed an autonomous planned task
       if (data.action === "add_task" && data.taskData) {
-        setPendingParsedTask(data.taskData);
+        const task = {...data.taskData};
+        if (!task.dueDate || !Number.isFinite(Date.parse(task.dueDate))) {
+          const due = new Date();
+          if (/\b(today|tonight)\b/i.test(text)) due.setHours(23,59,0,0);
+          else { due.setDate(due.getDate()+1); due.setHours(17,0,0,0); }
+          const time=text.match(/\b(?:at\s+)?(1[0-2]|[1-9])(?::([0-5]\d))?\s*(am|pm)\b/i);
+          if (time) due.setHours(Number(time[1])%12+(time[3].toLowerCase()==="pm"?12:0),Number(time[2]||0),0,0);
+          task.dueDate=localDateTime(due);
+        }
+        setPendingParsedTask(task);
       }
     } catch (err) {
-      console.error(err);
+      if (!active.current || controller.signal.aborted) return;
       onChatHistoryChange([
         ...newHistory,
         {
           sender: "coach",
-          text: "I hit a small cosmic disruption in my AI network. But don't let that stop you: break your goal down manually, take a dynamic breath pattern, and log your next objective! I am still right here supporting you.",
+          text: err instanceof Error ? err.message : "Coach request failed. Please retry.",
           timestamp: new Date().toLocaleTimeString([], {
             hour: "2-digit",
             minute: "2-digit",
@@ -102,7 +119,7 @@ export default function CompanionChat({
         },
       ]);
     } finally {
-      setLoading(false);
+      if (requestRef.current === controller && !controller.signal.aborted) { requestRef.current=null; setLoading(false); }
     }
   };
 
@@ -116,12 +133,12 @@ export default function CompanionChat({
 
     // Convert date string if approximate or missing
     let finalDueDate = pendingParsedTask.dueDate;
-    if (!finalDueDate || finalDueDate.length < 5) {
+    if (!finalDueDate || !Number.isFinite(Date.parse(finalDueDate))) {
       // Default to tomorrow
       const tomorrow = new Date();
       tomorrow.setDate(tomorrow.getDate() + 1);
       tomorrow.setHours(17, 0, 0, 0); // 5 PM tomorrow
-      finalDueDate = tomorrow.toISOString().slice(0, 16);
+      finalDueDate = localDateTime(tomorrow);
     }
 
     const taskCreated: Task = {
@@ -199,6 +216,9 @@ export default function CompanionChat({
             <button
               type="button"
               onClick={() => {
+                requestRef.current?.abort();
+                setLoading(false);
+                setPendingParsedTask(null);
                 onChatHistoryChange([]);
               }}
               className="flex items-center gap-1 px-2.5 py-1 text-[10px] font-bold text-slate-500 hover:text-rose-600 dark:text-slate-400 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/20 border border-slate-100 dark:border-slate-800 rounded-lg transition-all duration-150 cursor-pointer shadow-3xs"
@@ -304,6 +324,10 @@ export default function CompanionChat({
                   {pendingParsedTask.estimatedTime || 45} mins
                 </span>
               </div>
+              <label className="flex flex-wrap items-center justify-between gap-2 text-slate-400">
+                Deadline:
+                <input type="datetime-local" value={localDateTime(new Date(pendingParsedTask.dueDate))} onChange={e=>{ if(e.target.value) setPendingParsedTask({...pendingParsedTask,dueDate:e.target.value}); }} className="bg-slate-900 text-slate-100 border border-slate-700 rounded px-2 py-1" />
+              </label>
               <div className="flex justify-between">
                 <span className="text-slate-400 dark:text-slate-550">
                   Difficulty Level:

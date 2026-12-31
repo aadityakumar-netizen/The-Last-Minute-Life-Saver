@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
+import { localDateTime } from "../utils/localDates";
 import { Task } from "../types";
 import { safeLocalStorage } from "../utils/safeStorage";
 import {
@@ -50,8 +51,10 @@ export default function VoiceAssistant({
   // Manual typing override input
   const [manualInput, setManualInput] = useState("");
 
+  const commandRef = useRef<(text:string)=>void>(()=>{});
   // Speech Recognition setup
   useEffect(() => {
+    let cleanup = () => {};
     try {
       const SpeechRecognition =
         (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
@@ -85,7 +88,7 @@ export default function VoiceAssistant({
 
           if (finalTranscript) {
             setTranscript(finalTranscript);
-            handleVoiceCommand(finalTranscript);
+            commandRef.current(finalTranscript);
           } else if (interimTranscript) {
             setTranscript(interimTranscript);
           }
@@ -111,6 +114,7 @@ export default function VoiceAssistant({
         };
 
         setRecognition(rec);
+        cleanup = () => { rec.onresult=null; rec.onend=null; rec.onerror=null; try { rec.abort(); } catch {} };
       }
     } catch (e) {
       console.warn("SpeechRecognition is unsupported in this container/browser environment.", e);
@@ -127,6 +131,7 @@ export default function VoiceAssistant({
     if (savedMute === "true") {
       setIsMuted(true);
     }
+    return () => { cleanup(); window.speechSynthesis?.cancel(); };
   }, []);
 
   // Speak voice confirmation back to the user
@@ -197,7 +202,7 @@ export default function VoiceAssistant({
     }
 
     return {
-      isoString: resultDate.toISOString().slice(0, 16),
+      isoString: localDateTime(resultDate),
       label
     };
   };
@@ -272,11 +277,11 @@ export default function VoiceAssistant({
     // Create new task object
     const createdTask: Task = {
       id: "voice-created-" + Date.now().toString(36),
-      title: finalTitle,
+      title: finalTitle.slice(0,1000),
       dueDate,
       importance,
-      estimatedTime,
-      notes: `Automatically created by Lumina Voice Assistant from vocal command: "${commandText}"`,
+      estimatedTime: Math.min(100000,Math.max(1,estimatedTime)),
+      notes: `Automatically created by Lumina Voice Assistant from vocal command: "${commandText.slice(0,10000)}"`,
       completed: false,
       category
     };
@@ -290,6 +295,9 @@ export default function VoiceAssistant({
     // Play vocal confirmation
     speakText(`Successfully added ${finalTitle} due on ${dayLabel} to your schedule.`);
   };
+
+  commandRef.current=handleVoiceCommand;
+  useEffect(() => { if (!isOpen && recognition) { try { recognition.abort(); } catch {} } }, [isOpen, recognition]);
 
   const handleMicToggle = (e: React.MouseEvent) => {
     e.preventDefault();

@@ -21,7 +21,7 @@ An AI-assisted productivity workspace for students and busy learners who need to
 | Lumina companion | Chat-based productivity support and optional browser voice interaction. |
 | Secure accounts | Register, sign in or use an isolated guest session. Registered users can sync planner data across devices. |
 
-Rescue Mode uses Gemini 3.5 Flash-Lite with structured output and response validation. If a key is missing, the AI response is invalid, or the request fails or times out, a clearly labeled local plan keeps the timer and core workflow usable. Local plans are rule-based, not AI-generated. Other planning features also have rule-based fallbacks. Live Gemini output depends on valid credentials, provider availability and quota.
+Rescue Mode uses Gemini 3.5 Flash-Lite with structured output and response validation. If a key is missing, the AI response is invalid, or the request fails or times out, a clearly labeled local plan keeps the timer and core workflow usable. Local plans are rule-based, not AI-generated. Prioritization, scheduling, study blueprints and companion chat also use bounded Gemini requests and validated, clearly labeled local fallbacks. The scheduler preserves estimated task minutes where the selected window allows; habit streaks follow local daily or weekly completion cycles. Live Gemini output depends on valid credentials, provider availability and quota.
 
 ## Technology stack
 

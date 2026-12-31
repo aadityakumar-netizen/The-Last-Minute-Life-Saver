@@ -1,3 +1,4 @@
+import { localDateTime } from "./utils/localDates";
 import React, { useState, useEffect, useRef } from "react";
 import { safeLocalStorage } from "./utils/safeStorage";
 import { authRequest } from "./utils/authApi";
@@ -319,6 +320,7 @@ export default function App() {
             onClick={() => setSidebarOpen(!sidebarOpen)}
             className="p-2.5 rounded-xl hover:bg-slate-900 text-slate-400 hover:text-white transition cursor-pointer shrink-0"
             aria-label="Toggle Navigation Sidebar"
+            aria-expanded={sidebarOpen} aria-controls="planner-nav"
           >
             <Menu className="w-5 h-5" />
           </button>
@@ -438,8 +440,8 @@ export default function App() {
         )}
 
         {/* Left Navigation Sidebar */}
-        <aside className={`
-          fixed md:static inset-y-0 left-0 z-30 
+        <aside id="planner-nav" inert={!sidebarOpen} aria-hidden={!sidebarOpen} className={`
+          fixed md:static top-16 left-0 z-30 
           ${sidebarOpen ? "translate-x-0 w-64 border-r border-slate-700" : "-translate-x-full md:-translate-x-full w-0 overflow-hidden border-r-0"} 
           transition-all duration-300 ease-in-out
           flex flex-col shrink-0 bg-slate-950 text-slate-100 h-[calc(100vh-4rem)] overflow-y-auto
@@ -564,7 +566,7 @@ export default function App() {
                   title,
                   category: "assignment",
                   importance,
-                  dueDate: new Date(Date.now() + 24 * 3600 * 1000).toISOString().slice(0, 16),
+                  dueDate: localDateTime(new Date(Date.now() + 24 * 3600 * 1000)),
                   estimatedTime: duration,
                   completed: false,
                   notes: "AI study planner generated task"

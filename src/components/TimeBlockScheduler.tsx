@@ -58,6 +58,8 @@ export default function TimeBlockScheduler({
 
   const activeTasks = tasks.filter(t => !t.completed);
 
+  const requestRef = useRef<AbortController | null>(null);
+  useEffect(() => () => { requestRef.current?.abort(); if (requestRef.current) setIsAiLoading(false); }, []);
   const oauthAttempt = useRef<{ state: string; popup: Window } | null>(null);
   // Listen for Google OAuth callback from the popup
   useEffect(() => {
@@ -75,7 +77,10 @@ export default function TimeBlockScheduler({
       }
     };
     window.addEventListener("message", handleOAuthMessage);
-    return () => window.removeEventListener("message", handleOAuthMessage);
+    const watcher = window.setInterval(() => {
+      if (oauthAttempt.current?.popup.closed) { oauthAttempt.current = null; setSyncStatus("error"); setSyncLog("Login cancelled. Try connecting again."); }
+    }, 500);
+    return () => { window.removeEventListener("message", handleOAuthMessage); window.clearInterval(watcher); oauthAttempt.current?.popup.close(); oauthAttempt.current=null; };
   }, []);
 
   const initiateGoogleAuth = () => {
@@ -124,8 +129,8 @@ export default function TimeBlockScheduler({
     }
   };
 
-  const fetchTodayEvents = async (token: string) => {
-    setSyncStatus("syncing");
+  const fetchTodayEvents = async (token: string, silent = false) => {
+    if (!silent) setSyncStatus("syncing");
     try {
       const todayStart = new Date();
       todayStart.setHours(0, 0, 0, 0);
@@ -146,12 +151,10 @@ export default function TimeBlockScheduler({
       }
       const data = await response.json();
       setCalendarEvents(data.items || []);
-      setSyncStatus("idle");
-      setSyncLog("Successfully fetched Google Calendar events.");
+      if (!silent) { setSyncStatus("idle"); setSyncLog("Successfully fetched Google Calendar events."); }
     } catch (err: any) {
       console.error(err);
-      setSyncStatus("error");
-      setSyncLog(`Fetch error: ${err.message || err}`);
+      if (!silent) { setSyncStatus("error"); setSyncLog(`Fetch error: ${err.message || err}`); }
     }
   };
 
@@ -186,6 +189,7 @@ export default function TimeBlockScheduler({
           minVal = parseInt(match24[2], 10);
         }
 
+        if ((!match12 && !match24) || hourVal < 0 || hourVal > 23 || minVal < 0 || minVal > 59 || !Number.isInteger(block.duration) || block.duration < 1) throw new Error("Invalid block time");
         const startTime = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hourVal, minVal, 0);
         const endTime = new Date(startTime.getTime() + block.duration * 60 * 1000);
 
@@ -218,11 +222,11 @@ export default function TimeBlockScheduler({
     }
 
     setConfirmSyncModal(false);
-    setSyncStatus("success");
-    setSyncLog(`Export finished. Added ${successCount} events to Google Calendar.`);
+    setSyncStatus(failCount ? "error" : "success");
+    setSyncLog(`Export finished. Added ${successCount} events to Google Calendar.${failCount ? ` ${failCount} failed; check your calendar before retrying.` : ""}`);
     
     // Refresh events list
-    fetchTodayEvents(googleToken);
+    void fetchTodayEvents(googleToken, true);
   };
 
   const handleDisconnect = () => {
@@ -234,9 +238,11 @@ export default function TimeBlockScheduler({
 
   const generateOptimalAiBlocks = async () => {
     if (activeTasks.length === 0) return;
+    const controller = new AbortController(); requestRef.current=controller;
     setIsAiLoading(true);
     try {
       const response = await fetch("/api/gemini/auto-schedule", {
+        signal:controller.signal,
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ 
@@ -246,14 +252,16 @@ export default function TimeBlockScheduler({
         }),
       });
       const data = await response.json();
-      if (data.timeBlocks) {
+      if (!response.ok) throw new Error(data.error || "Schedule generation failed.");
+      if (controller.signal.aborted) return;
+      if (Array.isArray(data.timeBlocks)) {
         onBlocksChange(data.timeBlocks);
         setScheduleInsight(data.scheduleInsight);
       }
     } catch (err) {
-      console.error(err);
+      if (!controller.signal.aborted) setScheduleInsight(err instanceof Error ? err.message : "Scheduling failed. Retry.");
     } finally {
-      setIsAiLoading(false);
+      if (requestRef.current === controller && !controller.signal.aborted) { requestRef.current = null; setIsAiLoading(false); }
     }
   };
 
@@ -309,7 +317,7 @@ export default function TimeBlockScheduler({
               className="px-2 py-1 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-700 dark:text-slate-200 focus:outline-none"
             >
               {[6,7,8,9,10,11,12].map(h => (
-                <option className="bg-white text-slate-900 dark:bg-slate-900 dark:text-slate-100" key={h} value={h}>{String(h).padStart(2, "0")}:00 AM</option>
+                <option className="bg-white text-slate-900 dark:bg-slate-900 dark:text-slate-100" key={h} value={h}>{String(h).padStart(2, "0")}:00 {h===12?"PM":"AM"}</option>
               ))}
             </select>
             <span>to</span>
@@ -320,7 +328,7 @@ export default function TimeBlockScheduler({
             >
               {[15,16,17,18,19,20,21,22,23,24].map(h => (
                 <option className="bg-white text-slate-900 dark:bg-slate-900 dark:text-slate-100" key={h} value={h}>
-                  {h > 12 ? `${h - 12}:00 PM` : `${h}:00 PM`}
+                  {h===24 ? "12:00 AM (next day)" : `${h-12}:00 PM`}
                 </option>
               ))}
             </select>
@@ -364,7 +372,7 @@ export default function TimeBlockScheduler({
           <div className="flex justify-between items-center mb-2">
             <h4 className="font-semibold text-slate-800 dark:text-slate-100 text-sm">Today's Segmented Grid</h4>
             <span className="text-[10px] text-slate-400 dark:text-slate-500 font-bold uppercase tracking-wider">
-              {String(hoursRange.length)} Active Hours planned
+              {endHour - startHour} Active Hours planned
             </span>
           </div>
 

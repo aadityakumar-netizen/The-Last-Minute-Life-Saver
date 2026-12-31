@@ -216,7 +216,7 @@ export default function AuthScreen({ onLoginSuccess, darkMode }: AuthScreenProps
 
         {/* Extra Security disclaimer info */}
         <div className="mt-8 text-center text-[10px] text-slate-400 leading-normal max-w-[260px] mx-auto">
-          Accounts use server-side sessions. Planner data is still stored in this browser; cloud sync is not enabled yet. Existing local-only accounts must register again.
+          Registered accounts use server-side sessions and sync planner data across devices. Guest mode stays in your browser. Existing local-only accounts must register again.
         </div>
       </div>
     </div>

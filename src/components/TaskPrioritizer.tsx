@@ -1,4 +1,4 @@
-import React, { useState, useRef } from "react";
+import React, { useState, useRef, useEffect } from "react";
 import { Task } from "../types";
 import VoiceInput from "./VoiceInput";
 import {
@@ -34,6 +34,9 @@ export default function TaskPrioritizer({
   isAiLoading,
   setIsAiLoading,
 }: TaskPrioritizerProps) {
+  const latestTasks = useRef(tasks); latestTasks.current = tasks;
+  const requestRef = useRef<AbortController | null>(null);
+  useEffect(() => () => { requestRef.current?.abort(); if (requestRef.current) setIsAiLoading(false); }, []);
   const dateInputRef = useRef<HTMLInputElement>(null);
   
   // Task input state
@@ -91,17 +94,20 @@ export default function TaskPrioritizer({
 
   const requestAiPrioritization = async () => {
     if (tasks.filter((t) => !t.completed).length === 0) return;
+    const controller = new AbortController(); requestRef.current = controller;
     setIsAiLoading(true);
     try {
       const response = await fetch("/api/gemini/prioritize", {
-        method: "POST",
+        method: "POST", signal: controller.signal,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ tasks: tasks.filter((t) => !t.completed) }),
       });
       const data = await response.json();
-      if (data.prioritizedTasks) {
+      if (!response.ok) throw new Error(data.error || "Could not prioritize tasks.");
+      if (controller.signal.aborted) return;
+      if (Array.isArray(data.prioritizedTasks)) {
         // Merge AI scores back to main tasks list
-        const updated = tasks.map((t) => {
+        const updated = latestTasks.current.map((t) => {
           const matched = data.prioritizedTasks.find(
             (pt: any) => pt.id === t.id,
           );
@@ -111,6 +117,7 @@ export default function TaskPrioritizer({
               priorityScore: matched.priorityScore,
               quadrant: matched.quadrant,
               explanation: matched.explanation,
+              delayRisk: matched.delayRisk, delayReasoning: matched.delayReasoning,
             };
           }
           return t;
@@ -121,9 +128,9 @@ export default function TaskPrioritizer({
         setActiveTab("list");
       }
     } catch (err) {
-      console.error(err);
+      if (!controller.signal.aborted) setCoachInsight(err instanceof Error ? err.message : "Could not prioritize tasks. Retry.");
     } finally {
-      setIsAiLoading(false);
+      if (requestRef.current === controller && !controller.signal.aborted) { requestRef.current = null; setIsAiLoading(false); }
     }
   };
 
