@@ -730,14 +730,11 @@ export default function App() {
         </div>
       )}
 
-      {/* Literal Footer */}
-      <footer className="bg-white dark:bg-slate-900 border-t border-slate-100 dark:border-slate-800 py-4.5 px-6 text-center text-xs text-slate-400 dark:text-slate-500 font-normal shrink-0 mt-12">
-        <div className="max-w-7xl mx-auto flex flex-col md:flex-row justify-between items-center gap-2">
-          <span>The Last-Minute Life Saver • Empowering rapid execution under crisis.</span>
-          <span className="font-sans text-[10px] uppercase tracking-wider text-slate-400 dark:text-slate-500 font-semibold">
-            CREATED BY ADITYA KUMAR
-          </span>
-        </div>
+      <footer className="bg-white dark:bg-slate-900 border-t border-slate-100 dark:border-slate-800 py-4.5 px-6 text-center text-xs text-slate-600 dark:text-slate-400 font-normal shrink-0 mt-12">
+        <p className="max-w-7xl mx-auto leading-relaxed">
+          © 2026 The Last-Minute Life Saver · Designed &amp; Developed by{" "}
+          <a href="https://aditya-portfolio-six-silk.vercel.app/" target="_blank" rel="noopener noreferrer" className="font-semibold text-slate-700 dark:text-slate-300 hover:text-teal-700 dark:hover:text-teal-300 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-500">Aditya Kumar</a>
+        </p>
       </footer>
 
       {activeRescue && <RescueGuide
