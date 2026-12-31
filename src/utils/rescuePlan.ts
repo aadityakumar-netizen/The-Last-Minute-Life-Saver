@@ -1,8 +1,8 @@
 import type { ActiveRescue, RescueStep, Task } from "../types.js";
 
 export type RescuePlan = { steps: RescueStep[]; source: "ai" | "local"; notice?: string };
-export const RESCUE_TIMEOUT_MS = 8000;
-export const CLIENT_RESCUE_TIMEOUT_MS = 12000;
+export const RESCUE_TIMEOUT_MS = 18000;
+export const CLIENT_RESCUE_TIMEOUT_MS = 24000;
 const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 const validText = (v: unknown, max: number): v is string => typeof v === "string" && v.trim().length > 0 && v.length <= max;
 export function validRescueTask(task: unknown): task is Pick<Task, "title" | "estimatedTime"> & Partial<Task> {

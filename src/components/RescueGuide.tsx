@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { nextRescueStep, tickRescue, toggleRescueTimer } from "../utils/rescuePlan";
 import { ActiveRescue } from "../types";
@@ -72,6 +72,28 @@ export default function RescueGuide({
     }
     return () => { try { window.speechSynthesis?.cancel(); } catch {} };
   }, [currentStepIndex, soundEnabled, activeRescue.finished]);
+
+  // Preserve the short completion chime, without playing it on manual skips.
+  const previousBlock = useRef(activeRescue);
+  useEffect(() => {
+    const previous = previousBlock.current;
+    previousBlock.current = activeRescue;
+    const advanced = previous.currentStepIndex !== activeRescue.currentStepIndex || (!previous.finished && activeRescue.finished);
+    if (!soundEnabled || !advanced || !previous.isRunning || !previous.endsAt || Date.now() < previous.endsAt) return;
+    try {
+      const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext;
+      if (!AudioContextClass) return;
+      const ctx = new AudioContextClass();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.connect(gain); gain.connect(ctx.destination);
+      osc.frequency.setValueAtTime(520, ctx.currentTime);
+      gain.gain.setValueAtTime(0.3, ctx.currentTime);
+      osc.onended = () => { void ctx.close().catch(() => {}); };
+      osc.start(); osc.stop(ctx.currentTime + 0.3);
+      if (ctx.state === "suspended") void ctx.resume().catch(() => { void ctx.close().catch(() => {}); });
+    } catch { /* Audio may be blocked by browser policy. */ }
+  }, [activeRescue, soundEnabled]);
 
   // A wall-clock deadline avoids timer drift when the browser throttles ticks.
   useEffect(() => {

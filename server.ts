@@ -180,9 +180,23 @@ Give 1-5 actionable steps; each has a unique id, title, positive integer duratio
 Use no more than ${budget} total minutes. For very short tasks use fewer steps. Do not claim a probability of success.
 Return raw JSON: {"steps":[{"id":"step1","title":"...","duration":1,"description":"...","mentalFocus":"..."}]}`;
     const response = await ai.models.generateContent({
-      model: "gemini-3.5-flash",
+      // Rescue is a short, latency-sensitive task; use the supported Flash-Lite model.
+      model: "gemini-3.5-flash-lite",
       contents: prompt,
-      config: { responseMimeType: "application/json", abortSignal: signal, maxOutputTokens: 2048 }
+      config: {
+        responseMimeType: "application/json",
+        responseJsonSchema: {
+          type: "object", required: ["steps"], properties: {
+            steps: { type: "array", minItems: 1, maxItems: Math.min(5, budget),
+              items: { type: "object", required: ["id", "title", "duration", "description", "mentalFocus"],
+                properties: { id: {type:"string"}, title: {type:"string"}, duration: {type:"integer", minimum:1, maximum:budget},
+                  description: {type:"string"}, mentalFocus: {type:"string"} }
+              }
+            }
+          }
+        },
+        abortSignal: signal, maxOutputTokens: 2048
+      }
     });
     return response.text;
   } : null);
