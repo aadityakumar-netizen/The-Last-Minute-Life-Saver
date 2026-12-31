@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { safeLocalStorage } from "./utils/safeStorage";
 import { authRequest } from "./utils/authApi";
+import { useWorkspace } from "./utils/useWorkspace";
 import { Task, RescueStep, ActiveRescue, ChatMessage, TimeBlock, Habit, SmartReminder, User } from "./types";
 import TaskPrioritizer from "./components/TaskPrioritizer";
 import TimeBlockScheduler from "./components/TimeBlockScheduler";
@@ -87,12 +88,10 @@ export default function App() {
   const [darkMode] = useState<boolean>(true);
   const [authChecked, setAuthChecked] = useState(false);
 
-  const [tasks, setTasks] = useState<Task[]>([]);
-  const [timeBlocks, setTimeBlocks] = useState<TimeBlock[]>([]);
+  const workspace = useWorkspace(currentUser);
+  const { tasks, habits, timeBlocks, reminders } = workspace.data;
   const [chatHistory, setChatHistory] = useState<ChatMessage[]>([]);
   const [activeRescue, setActiveRescue] = useState<ActiveRescue | null>(null);
-  const [habits, setHabits] = useState<Habit[]>([]);
-  const [reminders, setReminders] = useState<SmartReminder[]>([]);
   const [showNotificationCenter, setShowNotificationCenter] = useState(false);
   
   // App navigation state
@@ -128,81 +127,14 @@ export default function App() {
     document.documentElement.classList.add("dark");
   }, []);
 
-  // Load user-specific cached data whenever currentUser changes
+  // Coach chat stays local to this account and never enters cloud workspace sync.
   useEffect(() => {
     if (!currentUser) {
-      setTasks([]);
-      setTimeBlocks([]);
       setChatHistory([]);
-      setHabits([]);
-      setReminders([]);
       return;
     }
-
     const emailKey = currentUser.id;
-    const cachedTasks = safeLocalStorage.getItem(`saved_planner_tasks__v1_${emailKey}`);
-    const cachedBlocks = safeLocalStorage.getItem(`saved_time_blocks__v1_${emailKey}`);
     const cachedChat = safeLocalStorage.getItem(`saved_coach_chat__v1_${emailKey}`);
-    const cachedHabits = safeLocalStorage.getItem(`saved_planner_habits__v1_${emailKey}`);
-    const cachedReminders = safeLocalStorage.getItem(`saved_planner_reminders__v1_${emailKey}`);
-
-    const tomorrowString = new Date(Date.now() + 86450000).toISOString().slice(0, 16);
-    const todayLaterString = new Date(Date.now() + 18000000).toISOString().slice(0, 16);
-    
-    const defaultTasks: Task[] = [
-      {
-        id: "def_1",
-        title: "Urgent Lab Report Submission",
-        dueDate: todayLaterString,
-        importance: "high",
-        estimatedTime: 120,
-        completed: false,
-        notes: "Need to structure discussion section and upload PDF to submission portal. Portal locks at exact time. Don't fall behind!",
-        category: "assignment"
-      },
-      {
-        id: "def_2",
-        title: "Overdue Electricity & Server Bill",
-        dueDate: tomorrowString,
-        importance: "high",
-        estimatedTime: 25,
-        completed: false,
-        notes: "Need to login online, copy payment confirmation code, and verify billing address details to avoid shutoff.",
-        category: "bill"
-      },
-      {
-        id: "def_3",
-        title: "Prep Portfolio for Contract Pitch",
-        dueDate: new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 16),
-        importance: "normal",
-        estimatedTime: 90,
-        completed: false,
-        notes: "Tidy up project slides and double check presentation deck link.",
-        category: "interview"
-      }
-    ];
-
-    const defaultHabits: Habit[] = [
-      {
-        id: "def_habit_1",
-        title: "The 30-Minute Focus Sprint",
-        frequency: "daily",
-        completedDates: [],
-        streak: 0,
-        category: "study",
-        aiCoachingTip: "Commit to single-tasking for 30 minutes with zero notifications. This triggers psychological momentum."
-      },
-      {
-        id: "def_habit_2",
-        title: "Personal Spatial De-clutter",
-        frequency: "daily",
-        completedDates: [],
-        streak: 2,
-        category: "organization",
-        aiCoachingTip: "Spend 2 minutes clearing your primary vision workspace before a task. Reduces visual attention dilution."
-      }
-    ];
-
     const initialChat: ChatMessage[] = [
       {
         sender: "coach",
@@ -211,100 +143,15 @@ export default function App() {
       }
     ];
 
-    const initialReminders: SmartReminder[] = [
-      {
-        id: "rem_1",
-        title: "Acute Deadline Proximity Warn",
-        message: "Urgent Lab Report Submission is due in less than 5 hours. Lumina predicts a 90% risk of rush anxiety. Trigger Rescue Mode now!",
-        type: "warning",
-        timestamp: "Just Now",
-        isRead: false,
-        actionLabel: "Enter Rescue Mode"
-      },
-      {
-        id: "rem_2",
-        title: "Consistent Shield Reminder",
-        message: "Keep your 2-day desk de-clutter streak alive. Clean spaces anchor focused minds.",
-        type: "nudge",
-        timestamp: "2 Hours Ago",
-        isRead: false,
-        actionLabel: "Clear Desk"
-      }
-    ];
 
-    // Load Tasks
-    let tasksLoaded = false;
-    if (cachedTasks) {
-      try {
-        setTasks(JSON.parse(cachedTasks));
-        tasksLoaded = true;
-      } catch (e) {
-        console.error("Failed to parse cached tasks", e);
+    try {
+      const parsed = cachedChat ? JSON.parse(cachedChat) : null;
+      if (Array.isArray(parsed)) {
+        setChatHistory(parsed);
+        return;
       }
-    }
-    if (!tasksLoaded) {
-      setTasks(defaultTasks);
-      safeLocalStorage.setItem(`saved_planner_tasks__v1_${emailKey}`, JSON.stringify(defaultTasks));
-    }
-
-    // Load Blocks
-    let blocksLoaded = false;
-    if (cachedBlocks) {
-      try {
-        setTimeBlocks(JSON.parse(cachedBlocks));
-        blocksLoaded = true;
-      } catch (e) {
-        console.error("Failed to parse cached time blocks", e);
-      }
-    }
-    if (!blocksLoaded) {
-      setTimeBlocks([]);
-    }
-
-    // Load Chat
-    let chatLoaded = false;
-    if (cachedChat) {
-      try {
-        setChatHistory(JSON.parse(cachedChat));
-        chatLoaded = true;
-      } catch (e) {
-        console.error("Failed to parse cached chat", e);
-      }
-    }
-    if (!chatLoaded) {
-      setChatHistory(initialChat);
-      safeLocalStorage.setItem(`saved_coach_chat__v1_${emailKey}`, JSON.stringify(initialChat));
-    }
-
-    // Load Habits
-    let habitsLoaded = false;
-    if (cachedHabits) {
-      try {
-        setHabits(JSON.parse(cachedHabits));
-        habitsLoaded = true;
-      } catch (e) {
-        console.error("Failed to parse cached habits", e);
-      }
-    }
-    if (!habitsLoaded) {
-      setHabits(defaultHabits);
-      safeLocalStorage.setItem(`saved_planner_habits__v1_${emailKey}`, JSON.stringify(defaultHabits));
-    }
-
-    // Load Reminders
-    let remindersLoaded = false;
-    if (cachedReminders) {
-      try {
-        setReminders(JSON.parse(cachedReminders));
-        remindersLoaded = true;
-      } catch (e) {
-        console.error("Failed to parse cached reminders", e);
-      }
-    }
-    if (!remindersLoaded) {
-      setReminders(initialReminders);
-      safeLocalStorage.setItem(`saved_planner_reminders__v1_${emailKey}`, JSON.stringify(initialReminders));
-    }
+    } catch { /* preserve the old cache; use a safe new conversation */ }
+    setChatHistory(initialChat);
   }, [currentUser]);
 
   // Centralized tab change scroll to top
@@ -328,27 +175,10 @@ export default function App() {
     }
   };
 
-  // Save changes back to localStorage with user-specific isolation
-  const handleTasksChange = (newTasks: Task[]) => {
-    setTasks(newTasks);
-    if (currentUser) {
-      safeLocalStorage.setItem(`saved_planner_tasks__v1_${currentUser.id}`, JSON.stringify(newTasks));
-    }
-  };
-
-  const handleHabitsChange = (newHabits: Habit[]) => {
-    setHabits(newHabits);
-    if (currentUser) {
-      safeLocalStorage.setItem(`saved_planner_habits__v1_${currentUser.id}`, JSON.stringify(newHabits));
-    }
-  };
-
-  const handleRemindersChange = (newReminders: SmartReminder[]) => {
-    setReminders(newReminders);
-    if (currentUser) {
-      safeLocalStorage.setItem(`saved_planner_reminders__v1_${currentUser.id}`, JSON.stringify(newReminders));
-    }
-  };
+  // The account-scoped workspace serializes cloud writes and preserves offline edits.
+  const handleTasksChange = (newTasks: Task[]) => workspace.update("tasks", newTasks);
+  const handleHabitsChange = (newHabits: Habit[]) => workspace.update("habits", newHabits);
+  const handleRemindersChange = (newReminders: SmartReminder[]) => workspace.update("reminders", newReminders);
 
   const handleAddReminder = (title: string, message: string, type: SmartReminder["type"]) => {
     const newRem: SmartReminder = {
@@ -359,19 +189,10 @@ export default function App() {
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       isRead: false
     };
-    const updated = [newRem, ...reminders];
-    setReminders(updated);
-    if (currentUser) {
-      safeLocalStorage.setItem(`saved_planner_reminders__v1_${currentUser.id}`, JSON.stringify(updated));
-    }
+    workspace.update("reminders", [newRem, ...reminders]);
   };
 
-  const handleBlocksChange = (newBlocks: TimeBlock[]) => {
-    setTimeBlocks(newBlocks);
-    if (currentUser) {
-      safeLocalStorage.setItem(`saved_time_blocks__v1_${currentUser.id}`, JSON.stringify(newBlocks));
-    }
-  };
+  const handleBlocksChange = (newBlocks: TimeBlock[]) => workspace.update("timeBlocks", newBlocks);
 
   const handleChatHistoryChange = (newChat: ChatMessage[]) => {
     setChatHistory(newChat);
@@ -463,6 +284,10 @@ export default function App() {
         darkMode={darkMode}
       />
     );
+  }
+
+  if (!workspace.ready) {
+    return <div className="min-h-screen flex items-center justify-center bg-slate-950 text-slate-200" role="status">Loading your workspace…</div>;
   }
 
   return (
@@ -665,6 +490,18 @@ export default function App() {
         <div id="content-panel" className="flex-1 overflow-y-auto min-w-0 scroll-smooth">
           <main className={`max-w-7xl w-full mx-auto ${activeNavTab === "coach" ? "p-3 pt-1 pb-2.5 space-y-3" : "p-6 space-y-6"}`}>
 
+        <div className="flex flex-wrap gap-2 items-center justify-end text-xs text-slate-400" role="status" aria-live="polite">
+          {workspace.status === "guest" ? "Guest: saved on this device" :
+            workspace.status === "saving" || workspace.status === "loading" ? "Syncing workspace…" :
+            workspace.status === "saved" ? "Workspace synced" :
+            workspace.status === "conflict" ? "Workspace changed on another device. Choose which version to keep." :
+            "Cloud sync unavailable. Changes are being kept on this device."}
+          {workspace.status === "conflict" ? <>
+            <button className="border border-slate-600 rounded-md px-2 py-1 hover:bg-slate-800" onClick={() => workspace.resolve("local")}>Keep this device</button>
+            <button className="border border-slate-600 rounded-md px-2 py-1 hover:bg-slate-800" onClick={() => workspace.resolve("cloud")}>Use cloud version</button>
+          </> : (workspace.status === "saved" || workspace.status === "offline") &&
+            <button className="border border-slate-700 rounded-md px-2 py-1 hover:bg-slate-800" onClick={workspace.retry}>{workspace.status === "offline" ? "Retry sync" : "Sync now"}</button>}
+        </div>
         {/* Dynamic Display components rendering */}
         <div className="transition-all duration-300">
           {activeNavTab === "home" && (

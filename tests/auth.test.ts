@@ -36,7 +36,7 @@ test("database integration and API gateway", { skip: !uri }, async (t) => {
   process.env.MONGODB_DB = "vibe2ship_test";
   delete process.env.GEMINI_API_KEY;
   const db = await database();
-  await Promise.all(["users","sessions","rateLimits"].map(name => db.collection(name).deleteMany({})));
+  await Promise.all(["users","sessions","rateLimits","workspace"].map(name => db.collection(name).deleteMany({})));
   server = createServer(handler);
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   origin = "http://127.0.0.1:" + (server.address() as any).port;
@@ -91,6 +91,63 @@ test("database integration and API gateway", { skip: !uri }, async (t) => {
     const first = (await a.json()).user, second = (await b.json()).user;
     assert.equal(first.guest, true); assert.notEqual(first.id, second.id);
     assert.equal(await db.collection("users").countDocuments(), 1);
+  });
+  await t.test("workspace authentication, origin and payload validation", async () => {
+    const accountId = (await (await api("/api/auth/me")).json()).user.id;
+    const payload = { accountId, section: "tasks", items: [], expectedRevision: 0 };
+    assert.equal((await api("/api/auth/workspace", undefined, "")).status, 401);
+    assert.equal((await api("/api/auth/workspace", payload, "")).status, 401);
+    assert.equal((await api("/api/auth/workspace", payload, cookie, "https://evil.example")).status, 403);
+    assert.equal((await api("/api/auth/workspace", { ...payload, accountId: "another-account" })).status, 403);
+    assert.equal((await api("/api/auth/workspace", { ...payload, section: "users" })).status, 400);
+    assert.equal((await api("/api/auth/workspace", { ...payload, expectedRevision: -1 })).status, 400);
+    assert.equal((await api("/api/auth/workspace", { ...payload, items: [{ title: "invalid" }] })).status, 400);
+    const guest = await api("/api/auth/guest", {}, "");
+    const guestCookie = guest.headers.get("set-cookie")!.split(";")[0];
+    assert.equal((await api("/api/auth/workspace", undefined, guestCookie)).status, 403);
+    assert.equal((await api("/api/auth/workspace", payload, guestCookie)).status, 403);
+  });
+  await t.test("sync across authenticated sessions, conflicts, deletion and user isolation", async () => {
+    const accountId = (await (await api("/api/auth/me")).json()).user.id;
+    const task = { id: "planner-task", title: "Prepare exam", dueDate: "2027-01-01T10:00", importance: "high", estimatedTime: 45, completed: false, notes: "", category: "assignment" };
+    const payload = { accountId, section: "tasks", items: [task], expectedRevision: 0 };
+    assert.deepEqual((await (await api("/api/auth/workspace")).json()).sections, {});
+    const save = await api("/api/index?route=/api/auth/workspace", payload);
+    assert.equal(save.status, 200);
+    assert.equal((await save.json()).revision, 1);
+    const fresh = await api("/api/auth/login", credentials, "");
+    const secondCookie = fresh.headers.get("set-cookie")!.split(";")[0];
+    const read = await api("/api/auth/workspace", undefined, secondCookie);
+    assert.equal(read.status, 200);
+    assert.equal(read.headers.get("cache-control"), "no-store");
+    assert.deepEqual((await read.json()).sections.tasks, { revision: 1, items: [task] });
+    const changed = { ...task, completed: true };
+    const race = await Promise.all([
+      api("/api/auth/workspace", { ...payload, expectedRevision: 1, items: [changed] }),
+      api("/api/auth/workspace", { ...payload, expectedRevision: 1, items: [] }, secondCookie),
+    ]);
+    assert.deepEqual(race.map(r => r.status).sort(), [200,409]);
+    const conflict = await race.find(r => r.status === 409)!.json();
+    assert.equal(conflict.current.revision, 2);
+    const remove = await api("/api/auth/workspace", { ...payload, expectedRevision: 2, items: [] }, secondCookie);
+    assert.equal(remove.status, 200);
+    assert.deepEqual((await (await api("/api/auth/workspace")).json()).sections.tasks, { revision: 3, items: [] });
+    const habits = [{ id: "habit", title: "Study", frequency: "daily", completedDates: ["2027-01-01"], streak: 1, category: "study" }];
+    const blocks = [{ time: "09:00", duration: 45, taskId: "rest", activityName: "Break", type: "rest" }];
+    const reminders = [{ id: "rem-1", title: "Reminder", message: "Study later", type: "nudge", timestamp: "Just now", isRead: false }];
+    for (const [section, items] of [["habits",habits],["timeBlocks",blocks],["reminders",reminders]]) {
+      assert.equal((await api("/api/auth/workspace", { accountId, section, items, expectedRevision: 0 })).status, 200);
+    }
+    const synced = (await (await api("/api/auth/workspace", undefined, secondCookie)).json()).sections;
+    assert.deepEqual(synced.habits.items, habits);
+    assert.deepEqual(synced.timeBlocks.items, blocks);
+    assert.deepEqual(synced.reminders.items, reminders);
+    // Independent user cannot read or modify another account's planner.
+    const other = await api("/api/auth/register", { name: "Other", email: "other@example.test", password: "different-strong-password" }, "");
+    const otherCookie = other.headers.get("set-cookie")!.split(";")[0];
+    assert.deepEqual((await (await api("/api/auth/workspace", undefined, otherCookie)).json()).sections, {});
+    assert.equal((await api("/api/auth/workspace", { ...payload, expectedRevision: 3 }, otherCookie)).status, 403);
+    assert.deepEqual((await (await api("/api/auth/workspace")).json()).sections.tasks, { revision: 3, items: [] });
   });
   await t.test("OAuth redirect includes same-origin target and state, never wildcard", async () => {
     const res = await api("/api/index?route=/auth/callback");

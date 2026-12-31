@@ -28,6 +28,10 @@
       "destination": "/api/index?route=/api/auth/guest"
     },
     {
+      "source": "/api/auth/workspace",
+      "destination": "/api/index?route=/api/auth/workspace"
+    },
+    {
       "source": "/api/gemini/prioritize",
       "destination": "/api/index?route=/api/gemini/prioritize"
     },

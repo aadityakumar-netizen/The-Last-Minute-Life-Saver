@@ -2,6 +2,7 @@ import { Router, type Request, type Response, type NextFunction } from "express"
 import { MongoClient, ObjectId, type Db } from "mongodb";
 import { randomBytes, scrypt, timingSafeEqual, createHash } from "node:crypto";
 import { promisify } from "node:util";
+import { readWorkspace, writeWorkspace } from "./workspace.js";
 
 const derive = promisify(scrypt);
 const DAY = 86400000;
@@ -122,6 +123,24 @@ authRouter.get("/me", task(async (req, res) => {
   const user = await sessionUser(req, res.locals.db);
   if (!user) return res.status(401).json({ error: "Sign in to continue." });
   res.json({ user });
+}));
+// Only registered accounts sync cloud data; identity comes from the opaque session.
+authRouter.get("/workspace", task(async (req, res) => {
+  const db: Db = res.locals.db;
+  const user = await sessionUser(req, db);
+  if (!user) return res.status(401).json({ error: "Sign in to continue." });
+  if (user.guest) return res.status(403).json({ error: "Guest workspaces stay on this device." });
+  if (!await quota(db, "workspace-read:" + user.id, 120, 15 * 60000)) return res.status(429).json({ error: "Workspace request limit reached." });
+  res.json({ accountId: user.id, sections: await readWorkspace(db, user.id) });
+}));
+authRouter.post("/workspace", task(async (req, res) => {
+  const db: Db = res.locals.db;
+  const user = await sessionUser(req, db);
+  if (!user) return res.status(401).json({ error: "Sign in to continue." });
+  if (user.guest) return res.status(403).json({ error: "Guest workspaces stay on this device." });
+  if (!await quota(db, "workspace-write:" + user.id, 240, 15 * 60000)) return res.status(429).json({ error: "Workspace request limit reached." });
+  const { status, data } = await writeWorkspace(db, user.id, req.body);
+  res.status(status).json(data);
 }));
 authRouter.post("/logout", task(async (req, res) => {
   const value = token(req);

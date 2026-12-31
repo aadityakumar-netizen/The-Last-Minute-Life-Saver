@@ -49,8 +49,12 @@ Google OAuth client. Live AI and Calendar require separate integration testing.
 Previous accounts were browser-only simulations, not MongoDB accounts. Register a
 new server account; old plaintext password records and simulated session records
 are removed on app startup. Existing local planner records are preserved but not
-automatically transferred to a new account. New workspace data is still browser-local
-and keyed by server account ID; cloud sync and recovery are future work.
+automatically transferred to a new account. Registered accounts sync tasks, habits, time blocks and reminders to MongoDB.
+Existing valid browser-local workspace data for the same server account ID is imported
+when that account has no cloud copy. Guest workspaces and coach chat stay on-device.
+Offline changes are cached and retried on reconnect or by using Retry sync; section
+revisions prevent silent overwrites when another device edits the same section.
+Use Sync now or reload to pull updates, and choose explicitly if a conflict is shown.
 Server sessions use hashed opaque tokens, HttpOnly cookies and expiry. Guest sessions
 have distinct IDs and expire after one day. Account password hashes are salted scrypt.
 No existing production records are migrated or deleted by this upgrade.
