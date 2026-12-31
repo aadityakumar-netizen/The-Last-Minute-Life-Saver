@@ -1,7 +1,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { database, databaseConfig, closeDatabase, hashPassword, verifyPassword } from "../backend/auth.js";
+import { database, databaseConfig, databaseFailureReason, closeDatabase, hashPassword, verifyPassword } from "../backend/auth.js";
 import handler from "../api/index.js";
 const uri = process.env.TEST_MONGODB_URI;
 let origin = "";
@@ -19,6 +19,22 @@ test("environment isolation fails closed", () => {
   assert.throws(() => databaseConfig({ VERCEL_ENV: "preview", MONGODB_DB: "vibe2ship_preview", MONGODB_URI: "mongodb://localhost/vibe2ship" }));
   assert.throws(() => databaseConfig({ VERCEL_ENV: "preview" }));
   assert.equal(databaseConfig({ VERCEL_ENV: "preview", MONGODB_DB: "vibe2ship_preview", MONGODB_URI: "mongodb://localhost/vibe2ship_preview" }).name, "vibe2ship_preview");
+});
+test("database diagnostics categorize failures without echoing secrets", () => {
+  const reason = (env: NodeJS.ProcessEnv) => {
+    try { databaseConfig(env); assert.fail("expected rejection"); }
+    catch (error) { return databaseFailureReason(error); }
+  };
+  const env = { VERCEL_ENV: "production", MONGODB_DB: "vibe2ship" };
+  assert.equal(reason(env), "MISSING_URI");
+  assert.equal(reason({ ...env, MONGODB_URI: "not a uri" }), "INVALID_URI");
+  assert.equal(reason({ ...env, MONGODB_URI: "mongodb://localhost/wrong" }), "URI_DATABASE_MISMATCH");
+  assert.equal(reason({ ...env, MONGODB_DB: "vibe2ship_preview", MONGODB_URI: "mongodb://localhost/vibe2ship_preview" }), "DATABASE_NAME_MISMATCH");
+  assert.equal(databaseFailureReason({ code: 18, message: "secret" }), "AUTHENTICATION_FAILED");
+  assert.equal(databaseFailureReason({ code: 13, message: "secret" }), "DATABASE_PERMISSION_DENIED");
+  assert.equal(databaseFailureReason({ name: "MongoServerSelectionError", message: "secret" }), "NETWORK_OR_SERVER_UNAVAILABLE");
+  assert.equal(databaseFailureReason(new Error("mongodb://fake:fake@host/db")), "DATABASE_OPERATION_FAILED");
+  assert.equal(databaseConfig({ ...env, MONGODB_URI: "mongodb+srv://fake:fake@cluster.example.net/vibe2ship?authSource=admin" }).name, "vibe2ship");
 });
 test("salted passwords and timing-safe verification", async () => {
   const a = await hashPassword(credentials.password), b = await hashPassword(credentials.password);
