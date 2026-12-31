@@ -36,6 +36,16 @@ test("database diagnostics categorize failures without echoing secrets", () => {
   assert.equal(databaseFailureReason(new Error("mongodb://fake:fake@host/db")), "DATABASE_OPERATION_FAILED");
   assert.equal(databaseConfig({ ...env, MONGODB_URI: "mongodb+srv://fake:fake@cluster.example.net/vibe2ship?authSource=admin" }).name, "vibe2ship");
 });
+test("standard replica-set URIs preserve environment isolation", () => {
+  const env = { VERCEL_ENV: "production", MONGODB_DB: "vibe2ship" };
+  const hosts = "mongodb://fake:fake@node1.example.net:27017,node2.example.net:27017,node3.example.net:27017/";
+  const options = "?tls=true&replicaSet=example&authSource=admin&retryWrites=true&w=majority";
+  assert.equal(databaseConfig({ ...env, MONGODB_URI: hosts + "vibe2ship" + options }).name, "vibe2ship");
+  assert.throws(() => databaseConfig({ ...env, MONGODB_URI: hosts + "vibe2ship_preview" + options }));
+  assert.throws(() => databaseConfig({ ...env, MONGODB_URI: hosts + options }));
+  assert.throws(() => databaseConfig({ ...env, MONGODB_URI: hosts + "vibe2ship_preview" + options + "&dbName=vibe2ship" }));
+  assert.throws(() => databaseConfig({ ...env, VERCEL_ENV: "preview", MONGODB_DB: "vibe2ship_preview", MONGODB_URI: hosts + "vibe2ship" + options }));
+});
 test("salted passwords and timing-safe verification", async () => {
   const a = await hashPassword(credentials.password), b = await hashPassword(credentials.password);
   assert.notEqual(a, b);
