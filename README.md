@@ -6,7 +6,7 @@ An AI-assisted productivity workspace for students and busy learners who need to
 
 [Live application](https://vibe2ship-project.vercel.app/) · [GitHub repository](https://github.com/aadityakumar-netizen/The-Last-Minute-Life-Saver) · [Developer portfolio](https://aditya-portfolio-six-silk.vercel.app/)
 
-> **Release status:** The secure authentication, cloud workspace and Rescue Mode improvements are currently on `feat/auth-foundation` ([draft PR #1](https://github.com/aadityakumar-netizen/The-Last-Minute-Life-Saver/pull/1)). The public URL may still serve the earlier production release. The new version is being validated on a protected Vercel preview before promotion.
+> **Release:** Secure authentication, cloud workspace and Rescue Mode are merged into `main`. The hosted application uses the production database, with separate preview credentials and database isolation.
 
 ## Key features
 
@@ -75,12 +75,11 @@ The frontend uses relative API paths, with explicit Vercel rewrites routing requ
 
 **Prerequisites:** Node.js 22+, npm and a running MongoDB instance.
 
-1. Clone the repository and select the branch containing the upgrades:
+1. Clone the repository (the maintained release is `main`):
 
    ```bash
    git clone https://github.com/aadityakumar-netizen/The-Last-Minute-Life-Saver.git
    cd The-Last-Minute-Life-Saver
-   git switch feat/auth-foundation
    npm ci
    ```
 
@@ -134,6 +133,10 @@ Earlier browser-only accounts were not MongoDB accounts. Register a new server a
 
 ## Testing
 
+[![CI](https://github.com/aadityakumar-netizen/The-Last-Minute-Life-Saver/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/aadityakumar-netizen/The-Last-Minute-Life-Saver/actions/workflows/ci.yml) · [Availability checks](https://github.com/aadityakumar-netizen/The-Last-Minute-Life-Saver/actions/workflows/availability.yml)
+
+CI runs type checking, build and database-backed tests using an isolated MongoDB service. A read-only scheduled availability probe checks the public homepage and database readiness without submitting user data or calling the AI provider.
+
 ```bash
 npm run lint
 npm run build
@@ -168,10 +171,17 @@ Use distinct MongoDB database users with access only to their respective databas
 | `GEMINI_API_KEY` | Optional separate test key | Optional production key |
 | `VITE_GOOGLE_CLIENT_ID` | Optional Google OAuth client ID | Optional Google OAuth client ID |
 
-The URI database name must match the configured environment exactly. Redeploy the relevant environment after configuration changes. To configure Calendar, enable its API and authorize the exact deployment origin's `/auth/callback` redirect URI on your Google OAuth client. Live Gemini generation, calendar authorization and export require environment-specific verification; browser voice capabilities also depend on browser support and permissions.
+The URI database name must match the configured environment exactly. Both Atlas SRV and standard replica-set URIs are supported; use Atlas's standard connection string if SRV DNS resolution fails, keeping credentials server-side. Redeploy the relevant environment after configuration changes. To configure Calendar, enable its API and authorize the exact deployment origin's `/auth/callback` redirect URI on your Google OAuth client. Live Gemini generation, calendar authorization and export require environment-specific verification; browser voice capabilities also depend on browser support and permissions.
 
 ## Author
+
+See [COPYRIGHT.md](COPYRIGHT.md) for attribution and third-party notices. This does not change existing license terms.
+
 
 **© 2026 The Last-Minute Life Saver · Designed & Developed by [Aditya Kumar](https://aditya-portfolio-six-silk.vercel.app/)**
 
 [GitHub](https://github.com/aadityakumar-netizen) · [Portfolio](https://aditya-portfolio-six-silk.vercel.app/)
+
+## Privacy and responsible disclosure
+
+[Privacy & data information](https://vibe2ship-project.vercel.app/privacy.html) · [Security reporting](SECURITY.md)
