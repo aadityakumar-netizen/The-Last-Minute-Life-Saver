@@ -286,8 +286,8 @@ export default function App() {
 
   if (!authChecked) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-slate-925 transition-colors duration-300">
-        <div className="animate-spin rounded-full h-8 w-8 border-t-2 border-indigo-600"></div>
+      <div role="status" aria-label="Checking your session" className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-slate-925 transition-colors duration-300">
+        <div aria-hidden="true" className="motion-safe:animate-spin rounded-full h-8 w-8 border-t-2 border-indigo-600"></div>
       </div>
     );
   }
@@ -312,6 +312,7 @@ export default function App() {
       darkMode ? "bg-slate-925 text-slate-100" : "bg-slate-50 text-slate-800"
     }`}>
       
+      <a href="#planner-main" className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[100] focus:bg-slate-900 focus:text-white focus:p-3">Skip to planner</a>
       {/* Upper Navigation & Title Container with Professional Polish */}
       <header className="h-16 border-b px-4 flex items-center justify-between shrink-0 sticky top-0 z-40 shadow-xs bg-slate-950 border-slate-700 text-slate-100 transition-colors duration-300">
         <div className="flex items-center gap-2">
@@ -506,7 +507,7 @@ export default function App() {
 
         {/* Content Panel Area */}
         <div id="content-panel" className="flex-1 overflow-y-auto min-w-0 scroll-smooth">
-          <main className={`max-w-7xl w-full mx-auto ${activeNavTab === "coach" ? "p-3 pt-1 pb-2.5 space-y-3" : "p-6 space-y-6"}`}>
+          <main id="planner-main" tabIndex={-1} className={`max-w-7xl w-full mx-auto ${activeNavTab === "coach" ? "p-3 pt-1 pb-2.5 space-y-3" : "p-6 space-y-6"}`}>
 
         <div className="flex flex-wrap gap-2 items-center justify-end text-xs text-slate-400" role="status" aria-live="polite">
           {workspace.status === "guest" ? "Guest: saved on this device" :
@@ -737,6 +738,13 @@ export default function App() {
           © 2026 The Last-Minute Life Saver · Designed &amp; Developed by{" "}
           <a href="https://aditya-portfolio-six-silk.vercel.app/" target="_blank" rel="noopener noreferrer" className="font-semibold text-slate-700 dark:text-slate-300 hover:text-teal-700 dark:hover:text-teal-300 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-500">Aditya Kumar</a>
         </p>
+        <div className="flex flex-wrap items-center justify-center gap-4 mt-3"><a href="/privacy.html" className="underline underline-offset-4">Privacy &amp; data</a><button className="underline underline-offset-4 cursor-pointer" type="button" onClick={() => {
+          const blob = new Blob([JSON.stringify({ version: 1, exportedAt: new Date().toISOString(), workspace: workspace.data }, null, 2)], { type: "application/json" });
+          const url = URL.createObjectURL(blob); const link = document.createElement("a");
+          link.href = url; link.download = "lumina-workspace.json"; document.body.append(link); link.click(); link.remove();
+          window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+        }}>Export workspace</button></div>
+        <p className="mt-2">Export includes the currently loaded planner data; keep the file private.</p>
       </footer>
 
       {activeRescue && <RescueGuide
